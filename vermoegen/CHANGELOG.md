@@ -1,6 +1,9 @@
 # Änderungen
 
-## 0.3.0
+Versionen nach dem Schema Jahr.Kalenderwoche.Laufnummer (ISO-Kalenderwoche, Laufnummer ab 0 je Woche), z. B.
+2026.50.0 für die erste Fassung in KW 50/2026. Bis 0.2.0 wurde semantisch gezählt.
+
+## 2026.50.0
 
 Getrennte Daten je Home-Assistant-Benutzer: Das Add-on liest den angemeldeten Benutzer aus dem Ingress und zeigt
 jedem nur seine Konten, Depots, Sachwerte, Schulden und regelmäßigen Posten, auch Administratoren. Die Seitenleiste

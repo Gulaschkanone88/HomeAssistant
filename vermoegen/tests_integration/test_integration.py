@@ -12,12 +12,12 @@ DOMAIN = "vermoegen"
 
 
 async def test_config_flow_prueft_erreichbarkeit(hass: HomeAssistant, aioclient_mock, verbindung):
-    aioclient_mock.get(f"{ADRESSE}/api/v1/status", json={"version": "0.3.0"})
+    aioclient_mock.get(f"{ADRESSE}/api/v1/status", json={"version": "2026.50.0"})
     ergebnis = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     assert ergebnis["type"] is FlowResultType.FORM
     ergebnis = await hass.config_entries.flow.async_configure(ergebnis["flow_id"], {})
     assert ergebnis["type"] is FlowResultType.CREATE_ENTRY
-    assert ergebnis["data"] == {"addon_version": "0.3.0"}
+    assert ergebnis["data"] == {"addon_version": "2026.50.0"}
     _, _, _, kopf = aioclient_mock.mock_calls[0]
     assert kopf["Authorization"] == f"Bearer {SCHLUESSEL}" and "X-Vermoegen-Benutzer" not in kopf
 

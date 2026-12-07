@@ -12,7 +12,7 @@ from flask import Flask, abort, g, request
 
 from . import db, geld
 
-__version__ = "0.3.0"
+__version__ = "2026.50.0"
 
 BENUTZER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
