@@ -218,19 +218,20 @@ class Vermoegen:
         return self.brutto - self.summe_schulden
 
 
-def vermoegen(con, stichtag: str | None = None, *, nur_aktive=True) -> Vermoegen:
+def vermoegen(con, stichtag: str | None = None, *, benutzer: str, nur_aktive=True) -> Vermoegen:
     stichtag = stichtag or heute()
     v = Vermoegen(stichtag)
-    filter_aktiv = " WHERE aktiv = 1" if nur_aktive else ""
-    for k in con.execute(f"SELECT * FROM konto{filter_aktiv} ORDER BY name"):
+    filter_aktiv = " WHERE benutzer = ?" + (" AND aktiv = 1" if nur_aktive else "")
+    w = (benutzer,)
+    for k in con.execute(f"SELECT * FROM konto{filter_aktiv} ORDER BY name", w):
         saldo = konto_saldo(con, k, stichtag)
         if saldo is not None:
             v.konten.append((k, saldo))
-    for d in con.execute(f"SELECT * FROM depot{filter_aktiv} ORDER BY name"):
+    for d in con.execute(f"SELECT * FROM depot{filter_aktiv} ORDER BY name", w):
         v.depots.append((d, depot_wert(con, d["id"], stichtag)))
-    for s in con.execute(f"SELECT * FROM sachwert{filter_aktiv} ORDER BY name"):
+    for s in con.execute(f"SELECT * FROM sachwert{filter_aktiv} ORDER BY name", w):
         v.sachwerte.append((s, sachwert_wert(con, s["id"], stichtag)))
-    for s in con.execute(f"SELECT * FROM schuld{filter_aktiv} ORDER BY name"):
+    for s in con.execute(f"SELECT * FROM schuld{filter_aktiv} ORDER BY name", w):
         v.schulden.append((s, schuld_stand(con, s, stichtag)))
     return v
 
@@ -262,24 +263,27 @@ def stichtage(start: str | None, bis: str, monate: int | None) -> list[str]:
     return sorted(set(punkte))
 
 
-def fruehestes_datum(con) -> str | None:
+def fruehestes_datum(con, benutzer: str) -> str | None:
     werte = [r[0] for r in con.execute(
-        """SELECT MIN(anfangsdatum) FROM konto UNION ALL SELECT MIN(datum) FROM transaktion
-           UNION ALL SELECT MIN(datum) FROM bewertung UNION ALL SELECT MIN(beginn) FROM schuld""") if r[0]]
+        """SELECT MIN(anfangsdatum) FROM konto WHERE benutzer = :b
+           UNION ALL SELECT MIN(t.datum) FROM transaktion t JOIN depot d ON d.id = t.depot_id WHERE d.benutzer = :b
+           UNION ALL SELECT MIN(e.datum) FROM bewertung e JOIN sachwert s ON s.id = e.sachwert_id WHERE s.benutzer = :b
+           UNION ALL SELECT MIN(beginn) FROM schuld WHERE benutzer = :b""", {"b": benutzer}) if r[0]]
     return min(werte) if werte else None
 
 
-def verlauf_gesamt(con, monate: int | None = 24, bis: str | None = None) -> list[Vermoegen]:
+def verlauf_gesamt(con, monate: int | None = 24, bis: str | None = None, *, benutzer: str) -> list[Vermoegen]:
     """Vermögen an den Monatsenden und heute.
 
     Nicht aktive Posten zählen mit, sonst würde ein aufgelöstes Konto die Vergangenheit verfälschen.
     """
     bis = bis or heute()
-    return [vermoegen(con, d, nur_aktive=False) for d in stichtage(fruehestes_datum(con), bis, monate)]
+    return [vermoegen(con, d, benutzer=benutzer, nur_aktive=False)
+            for d in stichtage(fruehestes_datum(con, benutzer), bis, monate)]
 
 
-def verlauf(con, monate: int | None = 24, bis: str | None = None) -> list[tuple[str, Decimal]]:
-    return [(v.stichtag, v.netto) for v in verlauf_gesamt(con, monate, bis)]
+def verlauf(con, monate: int | None = 24, bis: str | None = None, *, benutzer: str) -> list[tuple[str, Decimal]]:
+    return [(v.stichtag, v.netto) for v in verlauf_gesamt(con, monate, bis, benutzer=benutzer)]
 
 
 def konto_verlauf(con, konto, monate, bis=None):

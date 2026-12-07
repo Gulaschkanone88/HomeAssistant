@@ -15,7 +15,12 @@ def test_ip_sperre(app):
     app.config["ERLAUBTE_IP"] = "172.30.32.2"
     c = app.test_client()
     assert c.get("/", environ_base={"REMOTE_ADDR": "10.0.0.5"}).status_code == 403
-    assert c.get("/", environ_base={"REMOTE_ADDR": "172.30.32.2"}).status_code == 200
+    kopf = {"X-Remote-User-Id": "abc123"}
+    assert c.get("/", headers=kopf, environ_base={"REMOTE_ADDR": "10.0.0.5"}).status_code == 403
+    assert c.get("/", headers=kopf, environ_base={"REMOTE_ADDR": "172.30.32.2"}).status_code == 200
+    # ohne Benutzer aus dem Supervisor keine Seite
+    assert c.get("/", environ_base={"REMOTE_ADDR": "172.30.32.2"}).status_code == 403
+    assert c.get("/", headers={"X-Remote-User-Id": "a b"}, environ_base={"REMOTE_ADDR": "172.30.32.2"}).status_code == 403
 
 
 def test_leere_seiten(client):
@@ -52,7 +57,8 @@ def test_ablauf(client):
     from app import berechnung, db
     con = db.verbinden(client.application.config["DB_PFAD"])
     schuld = berechnung.schuld_stand(con, con.execute("SELECT * FROM schuld").fetchone(), berechnung.heute())
-    netto = berechnung.vermoegen(con).netto
+    from conftest import BENUTZER
+    netto = berechnung.vermoegen(con, benutzer=BENUTZER).netto
     con.close()
     seite = client.get("/").get_data(as_text=True)
     assert netto == 800 + 1000 + 15000 - schuld and 0 < schuld < 11500
@@ -114,3 +120,21 @@ def test_diagramme_und_zeitraum(client):
     seite = client.get("/", headers=INGRESS).get_data(as_text=True)
     assert 'href="?zeitraum' not in seite and 'href="./?zeitraum=60"' in seite
     assert 'href="konten/1?zeitraum=12"' in client.get("/konten/1").get_data(as_text=True)
+
+
+def test_regelmaessig_seite(client):
+    post(client, "/konten/neu", name="Giro", art="giro", anfangsdatum="2024-12-31", anfangssaldo="500", aktiv="1")
+    r = post(client, "/regelmaessig/neu", name="Gehalt", art="einnahme", betrag="2.500,00", rhythmus="1",
+             erste="2025-01-28", kategorie="gehalt", konto_id="1", aktiv="1")
+    assert r.status_code == 302
+    post(client, "/regelmaessig/neu", name="Kfz-Steuer", art="ausgabe", betrag="240", rhythmus="12",
+         erste="2025-05-01", kategorie="steuer", konto_id="", aktiv="1")
+    r = post(client, "/regelmaessig/neu", name="Kaputt", art="ausgabe", betrag="1", rhythmus="5",
+             erste="2025-05-01", kategorie="steuer", konto_id="", aktiv="1")
+    assert r.status_code == 200 and "Rhythmus" in r.get_data(as_text=True)
+    seite = client.get("/regelmaessig").get_data(as_text=True)
+    assert "Gehalt" in seite and "Kfz-Steuer" in seite and "2.500,00 €" in seite and "20,00 €" in seite
+    assert "<svg" in seite and "Giro" in seite
+    bearbeiten = client.get("/regelmaessig/1/bearbeiten").get_data(as_text=True)
+    assert '<option value="1" selected>' in bearbeiten  # Rhythmus und Konto vorausgewählt
+    assert "Überschuss je Monat" in client.get("/").get_data(as_text=True)

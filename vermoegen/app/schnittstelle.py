@@ -1,0 +1,382 @@
+"""Interne JSON-Schnittstelle für die Home-Assistant-Integration (und damit die MCP-Werkzeuge).
+
+Erreichbar nur im internen Netz der Add-ons über http://<hostname>:8099/api/v1/... und nur mit dem
+Schlüssel, den das Add-on beim Start für die Integration ablegt. Lesen und Eintragen; Ändern und
+Löschen bleiben der Weboberfläche vorbehalten (Ausnahme: Betrag, Ende und Aktiv regelmäßiger Posten).
+
+Jede Anfrage außer /status nennt im Kopf X-Vermoegen-Benutzer die HA-Benutzer-ID, für die sie gilt. Die
+Integration setzt dort den Benutzer, dem das Gespräch mit dem Assistenten gehört; wer den Schlüssel hat, kann
+also jeden Benutzer angeben. Der Schlüssel liegt deshalb nur in der HA-Konfiguration (Dateirechte 600).
+"""
+
+import hmac
+from datetime import date
+from decimal import Decimal
+
+from flask import Blueprint, abort, current_app, g, jsonify, request
+
+from . import BENUTZER_ID, __version__, berechnung as b, dienste, regelmaessig
+from .geld import Eingabefehler, datum
+from .views import (KONTOARTEN, SACHWERTKATEGORIEN, TRANSAKTIONSARTEN, WERTPAPIERARTEN, con)
+
+api = Blueprint("schnittstelle", __name__, url_prefix="/api/v1")
+
+
+def zahl_aus(d) -> float | None:
+    if d is None:
+        return None
+    return float(Decimal(d).quantize(Decimal("0.01")))
+
+
+def stueck_aus(d) -> float:
+    return float(Decimal(d).quantize(Decimal("0.000001")))
+
+
+@api.before_request
+def schluessel_pruefen():
+    erwartet = current_app.config.get("API_SCHLUESSEL")
+    kopf = request.headers.get("Authorization", "")
+    if not erwartet or not kopf.startswith("Bearer ") or not hmac.compare_digest(kopf[7:], erwartet):
+        abort(401)
+    if request.endpoint == "schnittstelle.status":
+        return
+    g.benutzer = request.headers.get("X-Vermoegen-Benutzer", "").strip()
+    if not BENUTZER_ID.match(g.benutzer):
+        abort(400, "Kopf X-Vermoegen-Benutzer mit der HA-Benutzer-ID fehlt.")
+
+
+@api.errorhandler(Eingabefehler)
+def eingabefehler(e):
+    return jsonify(fehler=str(e)), 400
+
+
+@api.errorhandler(400)
+@api.errorhandler(401)
+@api.errorhandler(404)
+def http_fehler(e):
+    return jsonify(fehler=e.description if e.code != 401 else "Schlüssel fehlt oder ist falsch"), e.code
+
+
+def _stichtag() -> str:
+    roh = request.args.get("stichtag")
+    if not roh:
+        return b.heute()
+    tag = datum(roh)
+    if tag > b.heute():
+        raise Eingabefehler("Der Stichtag liegt in der Zukunft.")
+    return tag
+
+
+def _daten() -> dict:
+    daten = request.get_json(silent=True)
+    if not isinstance(daten, dict):
+        raise Eingabefehler("JSON-Objekt erwartet.")
+    return daten
+
+
+def _ja(wert) -> bool:
+    return wert is True or str(wert).lower() in ("1", "true", "ja")
+
+
+# ---------------------------------------------------------------- Lesen
+
+@api.get("/status")
+def status():
+    zeile = con().execute("SELECT wert FROM einstellung WHERE schluessel = 'letzter_kursabruf'").fetchone()
+    return jsonify(version=__version__, heute=b.heute(), letzter_kursabruf=zeile[0] if zeile else None,
+                   kursabruf=bool(current_app.config.get("KURSABRUF")))
+
+
+@api.get("/uebersicht")
+def uebersicht():
+    stichtag = _stichtag()
+    v = b.vermoegen(con(), stichtag, benutzer=g.benutzer)
+    return jsonify(
+        stichtag=stichtag,
+        nettovermoegen=zahl_aus(v.netto),
+        summen={"konten": zahl_aus(v.summe_konten), "depots": zahl_aus(v.summe_depots),
+                "sachwerte": zahl_aus(v.summe_sachwerte), "schulden": zahl_aus(v.summe_schulden)},
+        konten=[{"id": k["id"], "name": k["name"], "art": KONTOARTEN.get(k["art"], k["art"]), "bank": k["institut"],
+                 "saldo": zahl_aus(w)} for k, w in v.konten],
+        depots=[{"id": d["id"], "name": d["name"], "bank": d["institut"], "marktwert": zahl_aus(w)} for d, w in v.depots],
+        sachwerte=[{"id": s["id"], "name": s["name"], "kategorie": SACHWERTKATEGORIEN.get(s["kategorie"], s["kategorie"]),
+                    "wert": zahl_aus(w)} for s, w in v.sachwerte],
+        schulden=[{"id": s["id"], "name": s["name"], "glaeubiger": s["glaeubiger"],
+                   "zinssatz": float(s["zinssatz"]) if s["zinssatz"] else None,
+                   "rate": zahl_aus(s["rate"]) if s["rate"] else None, "restschuld": zahl_aus(w)} for s, w in v.schulden],
+        hinweis="Nur aktive Posten. Beträge in EUR, Schulden positiv angegeben und im Nettovermögen abgezogen.",
+    )
+
+
+@api.get("/konto")
+def konto():
+    k = dienste.finden(con(), "konto", request.args.get("konto"), "Konto", benutzer=g.benutzer)
+    von = datum(request.args["von"]) if request.args.get("von") else f"{date.today().year - 1}-01-01"
+    bis = datum(request.args["bis"]) if request.args.get("bis") else b.heute()
+    suche = (request.args.get("suche") or "").strip().casefold()
+    limit = min(max(request.args.get("limit", 200, type=int), 1), 1000)
+    zeilen = con().execute(
+        "SELECT * FROM umsatz WHERE konto_id = ? AND datum >= ? AND datum <= ? ORDER BY datum DESC, id DESC",
+        (k["id"], von, bis)).fetchall()
+    if suche:
+        zeilen = [u for u in zeilen if suche in (u["text"] + " " + u["gegenpartei"]).casefold()]
+    eingang = sum((Decimal(u["betrag"]) for u in zeilen if Decimal(u["betrag"]) > 0), Decimal(0))
+    ausgang = sum((Decimal(u["betrag"]) for u in zeilen if Decimal(u["betrag"]) < 0), Decimal(0))
+    return jsonify(
+        konto={"id": k["id"], "name": k["name"], "art": KONTOARTEN.get(k["art"], k["art"]), "bank": k["institut"],
+               "iban": k["iban"], "aktiv": bool(k["aktiv"]), "anfangsdatum": k["anfangsdatum"],
+               "anfangssaldo": zahl_aus(k["anfangssaldo"])},
+        saldo_heute=zahl_aus(b.konto_saldo(con(), k, b.heute())),
+        saldo_bis=zahl_aus(b.konto_saldo(con(), k, bis)),
+        zeitraum={"von": von, "bis": bis, "suche": suche or None},
+        anzahl=len(zeilen), summe_eingang=zahl_aus(eingang), summe_ausgang=zahl_aus(ausgang),
+        umsaetze=[{"id": u["id"], "datum": u["datum"], "betrag": zahl_aus(u["betrag"]), "text": u["text"],
+                   "gegenpartei": u["gegenpartei"], "quelle": u["quelle"],
+                   "zaehlt_zum_saldo": u["datum"] > k["anfangsdatum"]} for u in zeilen[:limit]],
+        gekuerzt=len(zeilen) > limit,
+    )
+
+
+@api.get("/depot")
+def depot():
+    d = dienste.finden(con(), "depot", request.args.get("depot"), "Depot", benutzer=g.benutzer)
+    stichtag = _stichtag()
+    positionen = b.depot_positionen(con(), d["id"], stichtag)
+    offen = [p for p in positionen if p.offen]
+    limit = min(max(request.args.get("limit", 50, type=int), 0), 1000)
+    transaktionen = con().execute(
+        """SELECT t.*, w.name, w.isin FROM transaktion t JOIN wertpapier w ON w.id = t.wertpapier_id
+           WHERE t.depot_id = ? AND t.datum <= ? ORDER BY t.datum DESC, t.id DESC LIMIT ?""",
+        (d["id"], stichtag, limit)).fetchall()
+    marktwert = sum((p.marktwert for p in offen), Decimal(0))
+    einstand = sum((p.einstand for p in offen), Decimal(0))
+    return jsonify(
+        depot={"id": d["id"], "name": d["name"], "bank": d["institut"], "aktiv": bool(d["aktiv"])},
+        stichtag=stichtag,
+        summen={"marktwert": zahl_aus(marktwert), "einstand": zahl_aus(einstand),
+                "unrealisiert": zahl_aus(marktwert - einstand),
+                "realisiert": zahl_aus(sum((p.realisiert for p in positionen), Decimal(0))),
+                "dividenden_netto": zahl_aus(sum((p.dividenden for p in positionen), Decimal(0)))},
+        positionen=[{
+            "wertpapier": p.name, "isin": p.isin, "art": WERTPAPIERARTEN.get(p.art, p.art), "stueck": stueck_aus(p.stueck),
+            "einstand": zahl_aus(p.einstand), "kurs": zahl_aus(p.kurs), "kursdatum": p.kursdatum,
+            "kurs_aus_transaktion": p.kurs_aus_transaktion, "marktwert": zahl_aus(p.marktwert),
+            "gewinn_unrealisiert": zahl_aus(p.unrealisiert),
+            "gewinn_prozent": zahl_aus(p.unrealisiert_prozent) if p.unrealisiert_prozent is not None else None,
+            "realisiert": zahl_aus(p.realisiert), "dividenden_netto": zahl_aus(p.dividenden),
+            "anteil_prozent": zahl_aus(p.marktwert / marktwert * 100) if marktwert else None,
+            "warnungen": p.warnungen,
+        } for p in offen],
+        verkaufte_positionen=[{"wertpapier": p.name, "isin": p.isin, "realisiert": zahl_aus(p.realisiert),
+                               "dividenden_netto": zahl_aus(p.dividenden)} for p in positionen if not p.offen],
+        letzte_transaktionen=[{
+            "id": t["id"], "datum": t["datum"], "art": TRANSAKTIONSARTEN.get(t["art"], t["art"]), "wertpapier": t["name"],
+            "isin": t["isin"], "stueck": stueck_aus(t["stueck"]), "kurs": zahl_aus(t["kurs"]),
+            "betrag": zahl_aus(t["betrag"]), "gebuehren": zahl_aus(t["gebuehren"]), "steuern": zahl_aus(t["steuern"]),
+        } for t in transaktionen],
+        hinweis="Einstand nach Durchschnittskosten inkl. Kaufgebühren; keine steuerliche Rechnung (dort gilt FIFO).",
+    )
+
+
+@api.get("/wertpapiere")
+def wertpapiere():
+    ergebnis = []
+    for w in con().execute("SELECT * FROM wertpapier WHERE " + dienste.SICHTBARE_WERTPAPIERE + " ORDER BY name",
+                           {"benutzer": g.benutzer}):
+        kurs, kursdatum = b.letzter_kurs(con(), w["id"], b.heute())
+        ergebnis.append({"id": w["id"], "name": w["name"], "isin": w["isin"], "symbol": w["symbol"],
+                         "art": WERTPAPIERARTEN.get(w["art"], w["art"]), "kurs": zahl_aus(kurs), "kursdatum": kursdatum,
+                         "abruffehler": w["letzter_abruf_fehler"] or None})
+    return jsonify(wertpapiere=ergebnis)
+
+
+@api.get("/posten")
+def posten():
+    """Sachwerte und Schulden mit ihren Einträgen."""
+    sachwerte = []
+    for s in con().execute("SELECT * FROM sachwert WHERE benutzer = ? ORDER BY aktiv DESC, name", (g.benutzer,)):
+        sachwerte.append({"id": s["id"], "name": s["name"], "aktiv": bool(s["aktiv"]),
+                          "kategorie": SACHWERTKATEGORIEN.get(s["kategorie"], s["kategorie"]), "notiz": s["notiz"],
+                          "wert": zahl_aus(b.sachwert_wert(con(), s["id"], b.heute())),
+                          "bewertungen": [{"datum": x["datum"], "wert": zahl_aus(x["wert"]), "notiz": x["notiz"]}
+                                          for x in con().execute("SELECT * FROM bewertung WHERE sachwert_id = ? "
+                                                                 "ORDER BY datum DESC LIMIT 20", (s["id"],))]})
+    schulden = []
+    for s in con().execute("SELECT * FROM schuld WHERE benutzer = ? ORDER BY aktiv DESC, name", (g.benutzer,)):
+        stand, berechnet_ab = b.schuld_stand(con(), s, b.heute(), mit_herkunft=True)
+        schulden.append({"id": s["id"], "name": s["name"], "aktiv": bool(s["aktiv"]), "glaeubiger": s["glaeubiger"],
+                         "beginn": s["beginn"], "ursprungsbetrag": zahl_aus(s["ursprungsbetrag"]),
+                         "zinssatz": float(s["zinssatz"]) if s["zinssatz"] else None,
+                         "rate": zahl_aus(s["rate"]) if s["rate"] else None, "restschuld": zahl_aus(stand),
+                         "berechnet_ab": berechnet_ab,
+                         "eintraege": [{"datum": x["datum"], "restschuld": zahl_aus(x["betrag"]), "notiz": x["notiz"]}
+                                       for x in con().execute("SELECT * FROM restschuld WHERE schuld_id = ? "
+                                                              "ORDER BY datum DESC LIMIT 20", (s["id"],))]})
+    return jsonify(sachwerte=sachwerte, schulden=schulden,
+                   hinweis="berechnet_ab: Restschuld aus Rate und Zins fortgeschrieben ab diesem Stand.")
+
+
+@api.get("/verlauf")
+def verlauf():
+    bereich = request.args.get("bereich", "gesamt")
+    monate = request.args.get("monate", 24, type=int)
+    monate = None if monate <= 0 else min(monate, 240)
+    name = request.args.get("name")
+    if bereich == "gesamt":
+        punkte = [{"datum": v.stichtag, "netto": zahl_aus(v.netto), "konten": zahl_aus(v.summe_konten),
+                   "depots": zahl_aus(v.summe_depots), "sachwerte": zahl_aus(v.summe_sachwerte),
+                   "schulden": zahl_aus(v.summe_schulden)} for v in b.verlauf_gesamt(con(), monate, benutzer=g.benutzer)]
+    elif bereich == "konto":
+        k = dienste.finden(con(), "konto", name, "Konto", benutzer=g.benutzer)
+        punkte = [{"datum": d, "saldo": zahl_aus(w)} for d, w in b.konto_verlauf(con(), k, monate)]
+    elif bereich == "depot":
+        d = dienste.finden(con(), "depot", name, "Depot", benutzer=g.benutzer)
+        punkte = [{"datum": t, "marktwert": zahl_aus(m), "einstand": zahl_aus(e)}
+                  for t, m, e in b.depot_verlauf(con(), d["id"], monate)]
+    elif bereich == "sachwert":
+        s = dienste.finden(con(), "sachwert", name, "Sachwert", benutzer=g.benutzer)
+        punkte = [{"datum": d, "wert": zahl_aus(w)} for d, w in b.sachwert_verlauf(con(), s["id"], monate)]
+    elif bereich == "schuld":
+        s = dienste.finden(con(), "schuld", name, "Schuld", benutzer=g.benutzer)
+        punkte = [{"datum": d, "restschuld": zahl_aus(w)} for d, w in b.schuld_verlauf(con(), s, monate)]
+    elif bereich == "wertpapier":
+        zeile = con().execute(
+            "SELECT * FROM wertpapier WHERE (isin = :isin OR name LIKE :name) AND " + dienste.SICHTBARE_WERTPAPIERE
+            + " ORDER BY id LIMIT 1", {"isin": (name or "").upper(), "name": f"%{name}%", "benutzer": g.benutzer},
+        ).fetchone() if name else None
+        if not zeile:
+            raise Eingabefehler("Wertpapier über ISIN oder Namen angeben.")
+        kurse = b.kurs_verlauf(con(), zeile["id"], monate)
+        # Tageskurse auf Monatsenden verdichten, sonst wird die Antwort zu groß
+        je_monat = {}
+        for d, k in kurse:
+            je_monat[d[:7]] = (d, k)
+        punkte = [{"datum": d, "kurs": zahl_aus(k)} for d, k in je_monat.values()]
+    else:
+        raise Eingabefehler("bereich: gesamt, konto, depot, wertpapier, sachwert oder schuld")
+    return jsonify(bereich=bereich, monate=monate, punkte=punkte,
+                   hinweis="Werte an Monatsenden und heute; Wertpapiere: letzter Kurs je Monat.")
+
+
+# ---------------------------------------------------------------- Eintragen
+
+@api.post("/umsatz")
+def umsatz():
+    daten = _daten()
+    k = dienste.finden(con(), "konto", daten.get("konto"), "Konto", benutzer=g.benutzer)
+    nr = dienste.umsatz(con(), k["id"], daten.get("datum") or b.heute(), daten.get("betrag"), daten.get("text"),
+                        daten.get("gegenpartei"), doppelt_erlaubt=_ja(daten.get("trotzdem")))
+    return jsonify(gespeichert=True, umsatz_id=nr, konto=k["name"],
+                   saldo_heute=zahl_aus(b.konto_saldo(con(), k, b.heute()))), 201
+
+
+@api.post("/saldo")
+def saldo():
+    daten = _daten()
+    k = dienste.finden(con(), "konto", daten.get("konto"), "Konto", benutzer=g.benutzer)
+    differenz = dienste.saldo_abgleichen(con(), k, daten.get("datum") or b.heute(), daten.get("saldo"))
+    return jsonify(gespeichert=differenz != 0, konto=k["name"], korrektur=zahl_aus(differenz),
+                   saldo_heute=zahl_aus(b.konto_saldo(con(), k, b.heute())))
+
+
+@api.post("/transaktion")
+def transaktion():
+    daten = _daten()
+    d = dienste.finden(con(), "depot", daten.get("depot"), "Depot", benutzer=g.benutzer)
+    nr, wp, neu = dienste.transaktion(
+        con(), d["id"], daten.get("art"), daten.get("datum") or b.heute(), daten.get("isin"), daten.get("name") or "",
+        daten.get("stueck"), daten.get("kurs"), daten.get("betrag"), daten.get("gebuehren"), daten.get("steuern"),
+        daten.get("notiz") or "", benutzer=g.benutzer, doppelt_erlaubt=_ja(daten.get("trotzdem")))
+    if neu:
+        g.setdefault("neue_wertpapiere", []).append(wp)
+    position = next((p for p in b.depot_positionen(con(), d["id"], b.heute()) if p.wertpapier_id == wp), None)
+    return jsonify(gespeichert=True, transaktion_id=nr, depot=d["name"], wertpapier_neu_angelegt=neu,
+                   bestand_stueck=stueck_aus(position.stueck) if position else 0,
+                   hinweis="Kurse für das neue Wertpapier werden im Hintergrund abgerufen." if neu else None), 201
+
+
+@api.post("/kurs")
+def kurs():
+    daten = _daten()
+    zeile = con().execute("SELECT * FROM wertpapier WHERE isin = :isin AND " + dienste.SICHTBARE_WERTPAPIERE,
+                          {"isin": (daten.get("isin") or "").upper().replace(" ", ""), "benutzer": g.benutzer}).fetchone()
+    if not zeile:
+        raise Eingabefehler("Wertpapier mit dieser ISIN nicht in Ihren Depots; es entsteht mit der ersten Transaktion.")
+    dienste.kurs(con(), zeile["id"], daten.get("datum") or b.heute(), daten.get("kurs"))
+    return jsonify(gespeichert=True, wertpapier=zeile["name"]), 201
+
+
+@api.post("/bewertung")
+def bewertung():
+    daten = _daten()
+    s = dienste.finden(con(), "sachwert", daten.get("sachwert"), "Sachwert", benutzer=g.benutzer)
+    dienste.bewertung(con(), s["id"], daten.get("datum") or b.heute(), daten.get("wert"), daten.get("notiz") or "")
+    return jsonify(gespeichert=True, sachwert=s["name"], wert_heute=zahl_aus(b.sachwert_wert(con(), s["id"], b.heute()))), 201
+
+
+@api.post("/restschuld")
+def restschuld():
+    daten = _daten()
+    s = dienste.finden(con(), "schuld", daten.get("schuld"), "Schuld", benutzer=g.benutzer)
+    dienste.restschuld(con(), s["id"], daten.get("datum") or b.heute(), daten.get("restschuld"), daten.get("notiz") or "")
+    return jsonify(gespeichert=True, schuld=s["name"], restschuld_heute=zahl_aus(b.schuld_stand(con(), s, b.heute()))), 201
+
+
+# ---------------------------------------------------------------- Regelmäßige Einnahmen und Ausgaben
+
+def _regelmaessig_aus(e, heute: str) -> dict:
+    naechste = regelmaessig.faelligkeiten(e, heute, regelmaessig.zwoelf_monate(heute))
+    return {"id": e["id"], "name": e["name"], "art": e["art"], "betrag": zahl_aus(e["betrag"]),
+            "rhythmus_monate": e["rhythmus"], "rhythmus": regelmaessig.RHYTHMEN.get(e["rhythmus"]),
+            "erste": e["erste"], "ende": e["ende"] or None, "aktiv": bool(e["aktiv"]),
+            "kategorie": e["kategorie"], "kategorie_name": regelmaessig.KATEGORIEN.get(e["kategorie"]),
+            "konto": e["konto_name"], "notiz": e["notiz"], "je_monat": zahl_aus(regelmaessig.je_monat(e)),
+            "naechste_faelligkeit": naechste[0] if naechste else None}
+
+
+@api.get("/regelmaessig")
+def regelmaessig_lesen():
+    heute = b.heute()
+    liste = regelmaessig.eintraege(con(), g.benutzer)
+    a = regelmaessig.auswerten(liste, heute)
+    return jsonify(
+        auswertung={"einnahmen_je_monat": zahl_aus(a.einnahmen), "ausgaben_je_monat": zahl_aus(a.ausgaben),
+                    "ueberschuss_je_monat": zahl_aus(a.ueberschuss), "sparen_je_monat": zahl_aus(a.sparen),
+                    "kreditraten_je_monat": zahl_aus(a.tilgung),
+                    "sparquote_prozent": zahl_aus(a.sparquote) if a.sparquote is not None else None},
+        nach_kategorie=[{"art": art, "kategorie": k, "kategorie_name": regelmaessig.KATEGORIEN.get(k),
+                         "je_monat": zahl_aus(w)} for art, k, w in regelmaessig.nach_kategorie(liste, heute)],
+        posten=[_regelmaessig_aus(e, heute) for e in liste],
+        faellig_60_tage=[{"datum": tag, "name": e["name"], "art": e["art"], "betrag": zahl_aus(e["betrag"])}
+                         for tag, e in regelmaessig.naechste(liste, 60, heute)],
+        prognose_konten=[{"datum": d, "summe_konten": zahl_aus(w)}
+                         for d, w in regelmaessig.prognose(con(), liste, g.benutzer, 12, heute)],
+        kategorien=regelmaessig.KATEGORIEN,
+        hinweis="Geplante Posten, nichts davon ist gebucht. Monatswerte: Durchschnitt der nächsten zwölf Monate. "
+                "Sparquote: (Sparposten + Überschuss) / Einnahmen. Prognose: aktive Konten heute plus Fälligkeiten.",
+    )
+
+
+@api.post("/regelmaessig")
+def regelmaessig_anlegen():
+    daten = _daten()
+    konto_id = None
+    if daten.get("konto"):
+        konto_id = dienste.finden(con(), "konto", daten.get("konto"), "Konto", benutzer=g.benutzer)["id"]
+    werte = {k: daten.get(k) for k in ("name", "art", "betrag", "rhythmus", "erste", "ende", "kategorie", "notiz")}
+    nr = regelmaessig.anlegen(con(), g.benutzer, werte, konto_id)
+    e = next(x for x in regelmaessig.eintraege(con(), g.benutzer) if x["id"] == nr)
+    return jsonify(gespeichert=True, posten=_regelmaessig_aus(e, b.heute())), 201
+
+
+@api.post("/regelmaessig/aendern")
+def regelmaessig_aendern():
+    daten = _daten()
+    e = dienste.finden(con(), "wiederkehrend", daten.get("posten"), "Posten", benutzer=g.benutzer)
+    aktiv = None if daten.get("aktiv") is None else _ja(daten.get("aktiv"))
+    ergebnis = regelmaessig.aendern(con(), e, betrag=daten.get("betrag"), ende=daten.get("ende"), aktiv=aktiv,
+                                    ab=daten.get("ab"))
+    liste = regelmaessig.eintraege(con(), g.benutzer)
+    betroffen = [x for x in liste if x["id"] in (e["id"], ergebnis["nachfolger_id"])]
+    return jsonify(gespeichert=True, geaendert=ergebnis["geaendert"], posten=[_regelmaessig_aus(x, b.heute())
+                                                                            for x in betroffen])

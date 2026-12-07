@@ -11,7 +11,7 @@ from decimal import Decimal
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request
 
 from . import berechnung as b
-from . import csvimport, db, diagramm, kurse
+from . import csvimport, db, diagramm, dienste, kurse, regelmaessig
 from .geld import Eingabefehler, NULL, datum, euro, text_aus, zahl
 
 bp = Blueprint("vermoegen", __name__)
@@ -33,6 +33,25 @@ def con() -> sqlite3.Connection:
     if "con" not in g:
         g.con = db.verbinden(current_app.config["DB_PFAD"])
     return g.con
+
+
+def benutzer() -> str:
+    """HA-Benutzer-ID aus dem Ingress-Kopf; gesetzt in create_app vor jeder Anfrage."""
+    return g.benutzer
+
+
+def eigen(tabelle: str, id_: int):
+    """Datensatz des angemeldeten Benutzers oder 404 (auch wenn er einem anderen gehört)."""
+    if tabelle not in dienste.TABELLEN_MIT_BENUTZER:
+        raise ValueError(tabelle)
+    return zeile_oder_404(f"SELECT * FROM {tabelle} WHERE id = ? AND benutzer = ?", id_, benutzer())
+
+
+def wertpapier_oder_404(id_: int):
+    w = dienste.wertpapier_sichtbar(con(), id_, benutzer())
+    if w is None:
+        abort(404)
+    return w
 
 
 def weiter(pfad: str = ""):
@@ -90,6 +109,8 @@ def formular(felder: list[dict], zeile=None) -> list[dict]:
                 f["wert"] = bool(request.form.get(f["name"]))
         elif zeile is not None:
             f["wert"] = zeile[f["name"]]
+            if f["typ"] == "select":
+                f["wert"] = "" if f["wert"] is None else str(f["wert"])
             if f["typ"] == "zahl":
                 f["wert"] = zahl(f["wert"], leer_ist_null=True) if f["wert"] != "" else ""
         else:
@@ -115,14 +136,18 @@ def speichern(tabelle: str, werte: dict, id_: int | None = None) -> int:
     return id_
 
 
-def bearbeiten(tabelle, felder, titel, zurueck, id_=None, nach_speichern=None):
-    zeile = zeile_oder_404(f"SELECT * FROM {tabelle} WHERE id = ?", id_) if id_ else None
+def bearbeiten(tabelle, felder, titel, zurueck, id_=None, nach_speichern=None, pruefen=None):
+    zeile = eigen(tabelle, id_) if id_ else None
     if request.method == "POST":
         try:
             werte = formular_lesen(felder)
+            if pruefen:
+                werte = pruefen(werte)
         except Eingabefehler as e:
             flash(str(e), "fehler")
         else:
+            if id_ is None:
+                werte["benutzer"] = benutzer()
             neu = speichern(tabelle, werte, id_)
             flash("Gespeichert.", "ok")
             return weiter(nach_speichern(neu) if nach_speichern else zurueck)
@@ -168,7 +193,7 @@ def kategorie_diagramm(posten, wert_am, start_von, monate, summe_name="Summe", m
 
 @bp.get("/")
 def uebersicht():
-    v = b.vermoegen(con())
+    v = b.vermoegen(con(), benutzer=benutzer())
     hinweise = []
     grenze = (date.today() - timedelta(days=7)).isoformat()
     for d, _ in v.depots:
@@ -180,10 +205,11 @@ def uebersicht():
             elif p.kursdatum and p.kursdatum < grenze:
                 hinweise.append(f"{p.name}: letzter Kurs vom {p.kursdatum[8:10]}.{p.kursdatum[5:7]}.{p.kursdatum[:4]}.")
             hinweise.extend(f"{p.name}: {w}" for w in p.warnungen)
-    for wp in con().execute("SELECT name, letzter_abruf_fehler FROM wertpapier WHERE letzter_abruf_fehler <> ''"):
+    for wp in con().execute("SELECT name, letzter_abruf_fehler FROM wertpapier WHERE letzter_abruf_fehler <> '' AND "
+                            + dienste.SICHTBARE_WERTPAPIERE, {"benutzer": benutzer()}):
         hinweise.append(f"Kursabruf {wp['name']}: {wp['letzter_abruf_fehler']}")
     schluessel, monate = zeitraum()
-    verlauf = b.verlauf_gesamt(con(), monate)
+    verlauf = b.verlauf_gesamt(con(), monate, benutzer=benutzer())
     reihen = [
         diagramm.Reihe("Nettovermögen", [(x.stichtag, x.netto) for x in verlauf], "r1", flaeche=True),
         diagramm.Reihe("Konten", [(x.stichtag, x.summe_konten) for x in verlauf], "r2"),
@@ -198,6 +224,8 @@ def uebersicht():
     return render_template(
         "uebersicht.html", v=v, diagramm=diagramm.linien(reihen), hinweise=sorted(set(hinweise)),
         kontoarten=KONTOARTEN, kategorien=SACHWERTKATEGORIEN, zeitraum=schluessel, entwicklung=entwicklung,
+        regel=regelmaessig.auswerten(regelmaessig.eintraege(con(), benutzer(), nur_aktive=True)),
+        altdaten=altdaten_anzahl() if g.get("ist_admin") else 0,
     )
 
 
@@ -220,7 +248,7 @@ KONTO_FELDER = [
 @bp.get("/konten")
 def konten():
     zeilen = []
-    for k in con().execute("SELECT * FROM konto ORDER BY aktiv DESC, name"):
+    for k in con().execute("SELECT * FROM konto WHERE benutzer = ? ORDER BY aktiv DESC, name", (benutzer(),)):
         zeilen.append((k, b.konto_saldo(con(), k, _heute())))
     summe = sum((s for k, s in zeilen if s is not None and k["aktiv"]), NULL)
     schluessel, monate = zeitraum()
@@ -242,7 +270,7 @@ def konto_bearbeiten(id_):
 
 @bp.get("/konten/<int:id_>")
 def konto(id_):
-    k = zeile_oder_404("SELECT * FROM konto WHERE id = ?", id_)
+    k = eigen("konto", id_)
     alle = con().execute("SELECT * FROM umsatz WHERE konto_id = ? ORDER BY datum, id", (id_,)).fetchall()
     jahre = sorted({u["datum"][:4] for u in alle}, reverse=True)
     jahr = request.args.get("jahr") or (jahre[0] if jahre else str(date.today().year))
@@ -265,47 +293,32 @@ def konto(id_):
 
 @bp.post("/konten/<int:id_>/umsatz")
 def umsatz_neu(id_):
-    zeile_oder_404("SELECT id FROM konto WHERE id = ?", id_)
+    eigen("konto", id_)
     try:
-        werte = (id_, datum(feld("datum")), text_aus(zahl(feld("betrag"))), feld("text"), feld("gegenpartei"))
+        dienste.umsatz(con(), id_, feld("datum"), feld("betrag"), feld("text"), feld("gegenpartei"))
     except Eingabefehler as e:
         flash(str(e), "fehler")
     else:
-        con().execute("INSERT INTO umsatz (konto_id, datum, betrag, text, gegenpartei) VALUES (?, ?, ?, ?, ?)", werte)
-        con().commit()
         flash("Umsatz eingetragen.", "ok")
     return weiter(f"konten/{id_}")
-
 
 @bp.post("/konten/<int:id_>/saldo")
 def saldo_abgleichen(id_):
     """Trägt die Differenz zum tatsächlichen Kontostand als Korrekturbuchung ein."""
-    k = zeile_oder_404("SELECT * FROM konto WHERE id = ?", id_)
+    k = eigen("konto", id_)
     try:
-        tag = datum(feld("datum"))
-        ist = zahl(feld("saldo"))
+        differenz = dienste.saldo_abgleichen(con(), k, feld("datum"), feld("saldo"))
     except Eingabefehler as e:
         flash(str(e), "fehler")
-        return weiter(f"konten/{id_}")
-    if tag <= k["anfangsdatum"]:
-        flash("Das Datum muss nach dem Anfangsdatum des Kontos liegen. Sonst den Anfangssaldo ändern.", "fehler")
-        return weiter(f"konten/{id_}")
-    differenz = ist - b.konto_saldo(con(), k, tag)
-    if differenz == 0:
-        flash("Der Saldo stimmt bereits.", "ok")
     else:
-        con().execute(
-            "INSERT INTO umsatz (konto_id, datum, betrag, text, quelle) VALUES (?, ?, ?, 'Saldenabgleich', 'abgleich')",
-            (id_, tag, text_aus(differenz)),
-        )
-        con().commit()
-        flash(f"Korrekturbuchung über {euro(differenz)} eingetragen.", "ok")
+        flash("Der Saldo stimmt bereits." if differenz == 0
+              else f"Korrekturbuchung über {euro(differenz)} eingetragen.", "ok")
     return weiter(f"konten/{id_}")
-
 
 @bp.post("/umsatz/<int:id_>/loeschen")
 def umsatz_loeschen(id_):
-    u = zeile_oder_404("SELECT konto_id FROM umsatz WHERE id = ?", id_)
+    u = zeile_oder_404("SELECT u.konto_id FROM umsatz u JOIN konto k ON k.id = u.konto_id "
+                       "WHERE u.id = ? AND k.benutzer = ?", id_, benutzer())
     con().execute("DELETE FROM umsatz WHERE id = ?", (id_,))
     con().commit()
     flash("Umsatz gelöscht.", "ok")
@@ -314,7 +327,7 @@ def umsatz_loeschen(id_):
 
 @bp.post("/konten/<int:id_>/loeschen")
 def konto_loeschen(id_):
-    zeile_oder_404("SELECT id FROM konto WHERE id = ?", id_)
+    eigen("konto", id_)
     con().execute("DELETE FROM konto WHERE id = ?", (id_,))
     con().commit()
     flash("Konto mit allen Umsätzen gelöscht.", "ok")
@@ -350,19 +363,20 @@ def _hochladen(ziel: str, id_: int, zurueck: str):
     token = secrets.token_urlsafe(18)
     verzeichnis = _importverzeichnis()
     (verzeichnis / f"{token}.csv").write_bytes(roh)
-    (verzeichnis / f"{token}.json").write_text(json.dumps({"ziel": ziel, "id": id_, "name": datei.filename[:200]}))
+    (verzeichnis / f"{token}.json").write_text(
+        json.dumps({"ziel": ziel, "id": id_, "name": datei.filename[:200], "benutzer": benutzer()}))
     return weiter(f"import/{token}")
 
 
 @bp.post("/konten/<int:id_>/import")
 def konto_import(id_):
-    zeile_oder_404("SELECT id FROM konto WHERE id = ?", id_)
+    eigen("konto", id_)
     return _hochladen("konto", id_, f"konten/{id_}")
 
 
 @bp.post("/depots/<int:id_>/import")
 def depot_import(id_):
-    zeile_oder_404("SELECT id FROM depot WHERE id = ?", id_)
+    eigen("depot", id_)
     return _hochladen("depot", id_, f"depots/{id_}")
 
 
@@ -377,8 +391,10 @@ def import_zuordnen(token):
     except OSError:
         flash("Der Import ist abgelaufen. Bitte die Datei erneut hochladen.", "fehler")
         return weiter()
+    if meta.get("benutzer") != benutzer():
+        abort(404)
     tabelle = "konto" if meta["ziel"] == "konto" else "depot"
-    ziel = zeile_oder_404(f"SELECT * FROM {tabelle} WHERE id = ?", meta["id"])
+    ziel = eigen(tabelle, meta["id"])
     zurueck = f"{'konten' if tabelle == 'konto' else 'depots'}/{ziel['id']}"
     felder = csvimport.FELDER_KONTO if tabelle == "konto" else csvimport.FELDER_DEPOT
 
@@ -434,12 +450,10 @@ def import_zuordnen(token):
 
 
 def _wertpapier_id(isin: str, name: str) -> int:
-    zeile = con().execute("SELECT id FROM wertpapier WHERE isin = ?", (isin,)).fetchone()
-    if zeile:
-        return zeile["id"]
-    neu = con().execute("INSERT INTO wertpapier (name, isin) VALUES (?, ?)", (name or isin, isin)).lastrowid
-    g.setdefault("neue_wertpapiere", []).append(neu)
-    return neu
+    wp, neu = dienste.wertpapier_id(con(), isin, name, benutzer=benutzer())
+    if neu:
+        g.setdefault("neue_wertpapiere", []).append(wp)
+    return wp
 
 
 @bp.after_app_request
@@ -484,7 +498,7 @@ DEPOT_FELDER = [
 @bp.get("/depots")
 def depots():
     zeilen = [(d, b.depot_wert(con(), d["id"], _heute()))
-              for d in con().execute("SELECT * FROM depot ORDER BY aktiv DESC, name")]
+              for d in con().execute("SELECT * FROM depot WHERE benutzer = ? ORDER BY aktiv DESC, name", (benutzer(),))]
     summe = sum((w for d, w in zeilen if d["aktiv"]), NULL)
     schluessel, monate = zeitraum()
     aktive = [d for d, _ in zeilen if d["aktiv"]]
@@ -505,7 +519,7 @@ def depot_bearbeiten(id_):
 
 @bp.get("/depots/<int:id_>")
 def depot(id_):
-    d = zeile_oder_404("SELECT * FROM depot WHERE id = ?", id_)
+    d = eigen("depot", id_)
     positionen = b.depot_positionen(con(), id_, _heute())
     transaktionen = con().execute(
         """SELECT t.*, w.name, w.isin FROM transaktion t JOIN wertpapier w ON w.id = t.wertpapier_id
@@ -518,7 +532,8 @@ def depot(id_):
         "dividenden": sum((p.dividenden for p in positionen), NULL),
     }
     summen["unrealisiert"] = summen["marktwert"] - summen["einstand"]
-    wertpapiere = con().execute("SELECT isin, name FROM wertpapier ORDER BY name").fetchall()
+    wertpapiere = con().execute("SELECT isin, name FROM wertpapier WHERE " + dienste.SICHTBARE_WERTPAPIERE
+                                + " ORDER BY name", {"benutzer": benutzer()}).fetchall()
     schluessel, monate = zeitraum()
     v = b.depot_verlauf(con(), id_, monate)
     bild = diagramm.linien([
@@ -533,45 +548,23 @@ def depot(id_):
 
 @bp.post("/depots/<int:id_>/transaktion")
 def transaktion_neu(id_):
-    zeile_oder_404("SELECT id FROM depot WHERE id = ?", id_)
+    eigen("depot", id_)
     try:
-        art = feld("art")
-        if art not in TRANSAKTIONSARTEN:
-            raise Eingabefehler("Art fehlt")
-        isin = feld("isin").upper().replace(" ", "")
-        if len(isin) != 12:
-            raise Eingabefehler("Die ISIN hat 12 Zeichen.")
-        werte = {f: abs(zahl(feld(f), leer_ist_null=True)) for f in ("stueck", "kurs", "betrag", "gebuehren", "steuern")}
-        tag = datum(feld("datum"))
-        if art != "dividende" and werte["stueck"] == 0:
-            raise Eingabefehler("Stückzahl fehlt")
-        if art in ("kauf", "verkauf") and werte["kurs"] == 0 and werte["betrag"] == 0:
-            raise Eingabefehler("Kurs oder Kurswert angeben")
-        if art == "dividende" and werte["betrag"] == 0:
-            raise Eingabefehler("Betrag der Ausschüttung fehlt")
-        if art != "dividende":
-            if werte["kurs"] == 0:
-                werte["kurs"] = werte["betrag"] / werte["stueck"]
-            if werte["betrag"] == 0:
-                werte["betrag"] = werte["kurs"] * werte["stueck"]
+        _, wp, neu = dienste.transaktion(
+            con(), id_, feld("art"), feld("datum"), feld("isin"), feld("name", 200), feld("stueck"), feld("kurs"),
+            feld("betrag"), feld("gebuehren"), feld("steuern"), feld("notiz"), benutzer=benutzer())
     except Eingabefehler as e:
         flash(str(e), "fehler")
-        return weiter(f"depots/{id_}")
-    wp = _wertpapier_id(isin, feld("name", 200))
-    con().execute(
-        "INSERT INTO transaktion (depot_id, wertpapier_id, datum, art, stueck, kurs, betrag, gebuehren, steuern, notiz) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (id_, wp, tag, art, *(text_aus(werte[f]) for f in ("stueck", "kurs", "betrag", "gebuehren", "steuern")),
-         feld("notiz")),
-    )
-    con().commit()
-    flash("Transaktion eingetragen.", "ok")
+    else:
+        if neu:
+            g.setdefault("neue_wertpapiere", []).append(wp)
+        flash("Transaktion eingetragen.", "ok")
     return weiter(f"depots/{id_}")
-
 
 @bp.post("/transaktion/<int:id_>/loeschen")
 def transaktion_loeschen(id_):
-    t = zeile_oder_404("SELECT depot_id FROM transaktion WHERE id = ?", id_)
+    t = zeile_oder_404("SELECT t.depot_id FROM transaktion t JOIN depot d ON d.id = t.depot_id "
+                       "WHERE t.id = ? AND d.benutzer = ?", id_, benutzer())
     con().execute("DELETE FROM transaktion WHERE id = ?", (id_,))
     con().commit()
     flash("Transaktion gelöscht.", "ok")
@@ -580,7 +573,7 @@ def transaktion_loeschen(id_):
 
 @bp.post("/depots/<int:id_>/loeschen")
 def depot_loeschen(id_):
-    zeile_oder_404("SELECT id FROM depot WHERE id = ?", id_)
+    eigen("depot", id_)
     con().execute("DELETE FROM depot WHERE id = ?", (id_,))
     con().commit()
     flash("Depot mit allen Transaktionen gelöscht.", "ok")
@@ -603,7 +596,8 @@ WERTPAPIER_FELDER = [
 @bp.get("/wertpapiere")
 def wertpapiere():
     zeilen = []
-    for w in con().execute("SELECT * FROM wertpapier ORDER BY name"):
+    for w in con().execute("SELECT * FROM wertpapier WHERE " + dienste.SICHTBARE_WERTPAPIERE + " ORDER BY name",
+                           {"benutzer": benutzer()}):
         kurs, kursdatum = b.letzter_kurs(con(), w["id"], _heute())
         zeilen.append((w, kurs, kursdatum))
     letzter = con().execute("SELECT wert FROM einstellung WHERE schluessel = 'letzter_kursabruf'").fetchone()
@@ -615,7 +609,7 @@ def wertpapiere():
 
 @bp.route("/wertpapiere/<int:id_>", methods=["GET", "POST"])
 def wertpapier(id_):
-    w = zeile_oder_404("SELECT * FROM wertpapier WHERE id = ?", id_)
+    w = wertpapier_oder_404(id_)
     if request.method == "POST":
         try:
             werte = formular_lesen(WERTPAPIER_FELDER)
@@ -638,26 +632,18 @@ def wertpapier(id_):
 
 @bp.post("/wertpapiere/<int:id_>/kurs")
 def kurs_neu(id_):
-    zeile_oder_404("SELECT id FROM wertpapier WHERE id = ?", id_)
+    wertpapier_oder_404(id_)
     try:
-        tag, kurs = datum(feld("datum")), zahl(feld("kurs"))
-        if kurs <= 0:
-            raise Eingabefehler("Der Kurs muss größer als null sein.")
+        dienste.kurs(con(), id_, feld("datum"), feld("kurs"))
     except Eingabefehler as e:
         flash(str(e), "fehler")
     else:
-        con().execute(
-            "INSERT INTO kurs (wertpapier_id, datum, kurs, quelle) VALUES (?, ?, ?, 'manuell') "
-            "ON CONFLICT (wertpapier_id, datum) DO UPDATE SET kurs = excluded.kurs, quelle = 'manuell'",
-            (id_, tag, text_aus(kurs)),
-        )
-        con().commit()
         flash("Kurs eingetragen.", "ok")
     return weiter(f"wertpapiere/{id_}")
 
-
 @bp.post("/wertpapiere/<int:id_>/kurs/<tag>/loeschen")
 def kurs_loeschen(id_, tag):
+    wertpapier_oder_404(id_)
     con().execute("DELETE FROM kurs WHERE wertpapier_id = ? AND datum = ?", (id_, tag))
     con().commit()
     flash("Kurs gelöscht.", "ok")
@@ -666,14 +652,17 @@ def kurs_loeschen(id_, tag):
 
 @bp.post("/kurse/abrufen")
 def kurse_abrufen():
-    ok, fehler = kurse.alle_abrufen(con())
-    flash(f"Kursabruf: {ok} übernommen, {fehler} Fehler.", "ok" if not fehler else "hinweis")
+    kurse.alle_abrufen(con())
+    fehler = con().execute("SELECT COUNT(*) FROM wertpapier WHERE letzter_abruf_fehler <> '' AND "
+                           + dienste.SICHTBARE_WERTPAPIERE, {"benutzer": benutzer()}).fetchone()[0]
+    flash("Kursabruf abgeschlossen." if not fehler else f"Kursabruf abgeschlossen, {fehler} Wertpapiere mit Fehler.",
+          "ok" if not fehler else "hinweis")
     return weiter("wertpapiere")
 
 
 @bp.post("/wertpapiere/<int:id_>/abrufen")
 def wertpapier_abrufen(id_):
-    zeile_oder_404("SELECT id FROM wertpapier WHERE id = ?", id_)
+    wertpapier_oder_404(id_)
     ok, _ = kurse.alle_abrufen(con(), nur_id=id_)
     w = con().execute("SELECT symbol, letzter_abruf_fehler FROM wertpapier WHERE id = ?", (id_,)).fetchone()
     if ok:
@@ -685,7 +674,7 @@ def wertpapier_abrufen(id_):
 
 @bp.post("/wertpapiere/<int:id_>/loeschen")
 def wertpapier_loeschen(id_):
-    zeile_oder_404("SELECT id FROM wertpapier WHERE id = ?", id_)
+    wertpapier_oder_404(id_)
     if con().execute("SELECT 1 FROM transaktion WHERE wertpapier_id = ?", (id_,)).fetchone():
         flash("Das Wertpapier hat noch Transaktionen und kann nicht gelöscht werden.", "fehler")
         return weiter(f"wertpapiere/{id_}")
@@ -708,7 +697,7 @@ SACHWERT_FELDER = [
 @bp.get("/sachwerte")
 def sachwerte():
     zeilen = [(s, b.sachwert_wert(con(), s["id"], _heute()))
-              for s in con().execute("SELECT * FROM sachwert ORDER BY aktiv DESC, name")]
+              for s in con().execute("SELECT * FROM sachwert WHERE benutzer = ? ORDER BY aktiv DESC, name", (benutzer(),))]
     summe = sum((w for s, w in zeilen if s["aktiv"]), NULL)
     schluessel, monate = zeitraum()
     starts = {r[0]: r[1] for r in con().execute("SELECT sachwert_id, MIN(datum) FROM bewertung GROUP BY sachwert_id")}
@@ -732,7 +721,7 @@ def sachwert_bearbeiten(id_):
 
 @bp.get("/sachwerte/<int:id_>")
 def sachwert(id_):
-    s = zeile_oder_404("SELECT * FROM sachwert WHERE id = ?", id_)
+    s = eigen("sachwert", id_)
     eintraege = con().execute("SELECT * FROM bewertung WHERE sachwert_id = ? ORDER BY datum DESC, id DESC",
                               (id_,)).fetchall()
     schluessel, monate = zeitraum()
@@ -744,21 +733,19 @@ def sachwert(id_):
 
 @bp.post("/sachwerte/<int:id_>/eintrag")
 def bewertung_neu(id_):
-    zeile_oder_404("SELECT id FROM sachwert WHERE id = ?", id_)
+    eigen("sachwert", id_)
     try:
-        werte = (id_, datum(feld("datum")), text_aus(zahl(feld("betrag"))), feld("notiz"))
+        dienste.bewertung(con(), id_, feld("datum"), feld("betrag"), feld("notiz"))
     except Eingabefehler as e:
         flash(str(e), "fehler")
     else:
-        con().execute("INSERT INTO bewertung (sachwert_id, datum, wert, notiz) VALUES (?, ?, ?, ?)", werte)
-        con().commit()
         flash("Bewertung eingetragen.", "ok")
     return weiter(f"sachwerte/{id_}")
 
-
 @bp.post("/bewertung/<int:id_>/loeschen")
 def bewertung_loeschen(id_):
-    e = zeile_oder_404("SELECT sachwert_id FROM bewertung WHERE id = ?", id_)
+    e = zeile_oder_404("SELECT e.sachwert_id FROM bewertung e JOIN sachwert s ON s.id = e.sachwert_id "
+                       "WHERE e.id = ? AND s.benutzer = ?", id_, benutzer())
     con().execute("DELETE FROM bewertung WHERE id = ?", (id_,))
     con().commit()
     flash("Bewertung gelöscht.", "ok")
@@ -767,7 +754,7 @@ def bewertung_loeschen(id_):
 
 @bp.post("/sachwerte/<int:id_>/loeschen")
 def sachwert_loeschen(id_):
-    zeile_oder_404("SELECT id FROM sachwert WHERE id = ?", id_)
+    eigen("sachwert", id_)
     con().execute("DELETE FROM sachwert WHERE id = ?", (id_,))
     con().commit()
     flash("Sachwert gelöscht.", "ok")
@@ -792,7 +779,7 @@ SCHULD_FELDER = [
 @bp.get("/schulden")
 def schulden():
     zeilen = [(s, b.schuld_stand(con(), s, _heute()))
-              for s in con().execute("SELECT * FROM schuld ORDER BY aktiv DESC, name")]
+              for s in con().execute("SELECT * FROM schuld WHERE benutzer = ? ORDER BY aktiv DESC, name", (benutzer(),))]
     summe = sum((w for s, w in zeilen if s["aktiv"]), NULL)
     schluessel, monate = zeitraum()
     aktive = [x for x, _ in zeilen if x["aktiv"]]
@@ -812,7 +799,7 @@ def schuld_bearbeiten(id_):
 
 @bp.get("/schulden/<int:id_>")
 def schuld(id_):
-    s = zeile_oder_404("SELECT * FROM schuld WHERE id = ?", id_)
+    s = eigen("schuld", id_)
     eintraege = con().execute("SELECT *, betrag AS wert FROM restschuld WHERE schuld_id = ? ORDER BY datum DESC, id DESC",
                               (id_,)).fetchall()
     stand, berechnet_ab = b.schuld_stand(con(), s, _heute(), mit_herkunft=True)
@@ -832,21 +819,19 @@ def _zinsen_monat(s, stand: Decimal) -> Decimal | None:
 
 @bp.post("/schulden/<int:id_>/eintrag")
 def restschuld_neu(id_):
-    zeile_oder_404("SELECT id FROM schuld WHERE id = ?", id_)
+    eigen("schuld", id_)
     try:
-        werte = (id_, datum(feld("datum")), text_aus(abs(zahl(feld("betrag")))), feld("notiz"))
+        dienste.restschuld(con(), id_, feld("datum"), feld("betrag"), feld("notiz"))
     except Eingabefehler as e:
         flash(str(e), "fehler")
     else:
-        con().execute("INSERT INTO restschuld (schuld_id, datum, betrag, notiz) VALUES (?, ?, ?, ?)", werte)
-        con().commit()
         flash("Restschuld eingetragen.", "ok")
     return weiter(f"schulden/{id_}")
 
-
 @bp.post("/restschuld/<int:id_>/loeschen")
 def restschuld_loeschen(id_):
-    e = zeile_oder_404("SELECT schuld_id FROM restschuld WHERE id = ?", id_)
+    e = zeile_oder_404("SELECT r.schuld_id FROM restschuld r JOIN schuld s ON s.id = r.schuld_id "
+                       "WHERE r.id = ? AND s.benutzer = ?", id_, benutzer())
     con().execute("DELETE FROM restschuld WHERE id = ?", (id_,))
     con().commit()
     flash("Eintrag gelöscht.", "ok")
@@ -855,8 +840,101 @@ def restschuld_loeschen(id_):
 
 @bp.post("/schulden/<int:id_>/loeschen")
 def schuld_loeschen(id_):
-    zeile_oder_404("SELECT id FROM schuld WHERE id = ?", id_)
+    eigen("schuld", id_)
     con().execute("DELETE FROM schuld WHERE id = ?", (id_,))
     con().commit()
     flash("Schuld gelöscht.", "ok")
     return weiter("schulden")
+
+
+# ---------------------------------------------------------------- Regelmäßige Einnahmen und Ausgaben
+
+def regelmaessig_felder() -> list[dict]:
+    konten = {"": "– kein bestimmtes Konto –"}
+    konten.update({str(k["id"]): k["name"] for k in con().execute(
+        "SELECT id, name FROM konto WHERE benutzer = ? AND aktiv = 1 ORDER BY name", (benutzer(),))})
+    return [
+        {"name": "name", "label": "Bezeichnung", "typ": "text", "pflicht": True},
+        {"name": "art", "label": "Art", "typ": "select", "optionen": regelmaessig.ARTEN, "vorgabe": "ausgabe"},
+        {"name": "betrag", "label": "Betrag je Fälligkeit", "typ": "zahl", "pflicht": True,
+         "hilfe": "Immer positiv; ob Einnahme oder Ausgabe, sagt die Art."},
+        {"name": "rhythmus", "label": "Rhythmus", "typ": "select",
+         "optionen": {str(k): v for k, v in regelmaessig.RHYTHMEN.items()}, "vorgabe": "1"},
+        {"name": "erste", "label": "Erste Fälligkeit", "typ": "date", "pflicht": True,
+         "hilfe": "Von diesem Tag an wiederholt sich der Posten im Rhythmus, jeweils am selben Tag des Monats."},
+        {"name": "ende", "label": "Letzte Fälligkeit (leer: unbefristet)", "typ": "date"},
+        {"name": "kategorie", "label": "Kategorie", "typ": "select", "optionen": regelmaessig.KATEGORIEN,
+         "vorgabe": "sonstiges",
+         "hilfe": "„Sparen / Sparplan“ zählt zur Sparquote, „Kreditrate“ wird getrennt ausgewiesen."},
+        {"name": "konto_id", "label": "Konto", "typ": "select", "optionen": konten},
+        {"name": "notiz", "label": "Notiz", "typ": "textarea"},
+        {"name": "aktiv", "label": "Aktiv (in Auswertung und Prognose)", "typ": "checkbox", "vorgabe": True},
+    ]
+
+
+def _regelmaessig_pruefen(werte: dict) -> dict:
+    konto_id = werte.pop("konto_id", "")
+    daten = regelmaessig.pruefen(werte)
+    daten["konto_id"] = eigen("konto", int(konto_id))["id"] if konto_id else None
+    return daten
+
+
+@bp.get("/regelmaessig")
+def regelmaessig_liste():
+    liste = regelmaessig.eintraege(con(), benutzer())
+    heute = _heute()
+    ende_fenster = regelmaessig.zwoelf_monate(heute)
+    zeilen = []
+    for e in liste:
+        naechste = regelmaessig.faelligkeiten(e, heute, ende_fenster)
+        zeilen.append((e, regelmaessig.je_monat(e), naechste[0] if naechste else None))
+    auswertung = regelmaessig.auswerten(liste, heute)
+    prognose = regelmaessig.prognose(con(), liste, benutzer(), 12, heute)
+    bild = diagramm.linien([diagramm.Reihe("Konten (Prognose)", prognose, "r1", flaeche=True)])
+    return render_template(
+        "regelmaessig.html", zeilen=zeilen, a=auswertung, kategorien=regelmaessig.KATEGORIEN,
+        rhythmen=regelmaessig.RHYTHMEN, nach_kategorie=regelmaessig.nach_kategorie(liste, heute),
+        naechste=regelmaessig.naechste(liste, 60, heute), diagramm=bild, prognose=prognose, heute=heute,
+    )
+
+
+@bp.route("/regelmaessig/neu", methods=["GET", "POST"])
+def regelmaessig_neu():
+    return bearbeiten("wiederkehrend", regelmaessig_felder(), "Neuer regelmäßiger Posten", "regelmaessig",
+                      pruefen=_regelmaessig_pruefen)
+
+
+@bp.route("/regelmaessig/<int:id_>/bearbeiten", methods=["GET", "POST"])
+def regelmaessig_bearbeiten(id_):
+    return bearbeiten("wiederkehrend", regelmaessig_felder(), "Regelmäßigen Posten bearbeiten", "regelmaessig", id_,
+                      pruefen=_regelmaessig_pruefen)
+
+
+@bp.post("/regelmaessig/<int:id_>/loeschen")
+def regelmaessig_loeschen(id_):
+    eigen("wiederkehrend", id_)
+    con().execute("DELETE FROM wiederkehrend WHERE id = ?", (id_,))
+    con().commit()
+    flash("Posten gelöscht.", "ok")
+    return weiter("regelmaessig")
+
+
+# ---------------------------------------------------------------- Daten aus der Zeit vor der Benutzertrennung
+
+ALTDATEN_TABELLEN = ("konto", "depot", "sachwert", "schuld")
+
+
+def altdaten_anzahl() -> int:
+    return sum(con().execute(f"SELECT COUNT(*) FROM {t} WHERE benutzer = ''").fetchone()[0] for t in ALTDATEN_TABELLEN)
+
+
+@bp.post("/altdaten/uebernehmen")
+def altdaten_uebernehmen():
+    if not g.get("ist_admin"):
+        abort(403)
+    for t in ALTDATEN_TABELLEN:
+        con().execute(f"UPDATE {t} SET benutzer = ? WHERE benutzer = ''", (benutzer(),))
+    con().execute("UPDATE wertpapier SET angelegt_von = ? WHERE angelegt_von = ''", (benutzer(),))
+    con().commit()
+    flash("Die Daten aus der Zeit vor der Benutzertrennung gehören jetzt Ihnen.", "ok")
+    return weiter()

@@ -1,0 +1,5 @@
+# Testumgebung mit echtem Home-Assistant-Code; die Version legt Home Assistant 2026.2.3 fest.
+pytest-homeassistant-custom-component==0.13.316
+# für llm.APIInstance.async_call_tool (lädt die Conversation-Komponente), Versionen aus deren manifest.json
+hassil==3.5.0
+home-assistant-intents==2026.1.28

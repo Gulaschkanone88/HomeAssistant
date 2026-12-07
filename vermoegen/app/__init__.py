@@ -5,13 +5,16 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import secrets
 
 from flask import Flask, abort, g, request
 
 from . import db, geld
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
+
+BENUTZER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def optionen() -> dict:
@@ -45,6 +48,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     geheimnis = _geheimnis()
     app.config["CSRF"] = hmac.new(geheimnis, b"csrf", hashlib.sha256).hexdigest()
     app.secret_key = hmac.new(geheimnis, b"sitzung", hashlib.sha256).digest()
+    app.config.setdefault("API_SCHLUESSEL", hmac.new(geheimnis, b"api", hashlib.sha256).hexdigest())
     app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True,
                       SESSION_COOKIE_NAME="vermoegen_meldungen")
 
@@ -54,6 +58,8 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.before_request
     def pruefen():
+        if request.path.startswith("/api/"):
+            return None  # eigene Prüfung mit Schlüssel in schnittstelle.py
         erlaubt = app.config["ERLAUBTE_IP"]
         if erlaubt:
             try:
@@ -61,6 +67,14 @@ def create_app(test_config: dict | None = None) -> Flask:
                     abort(403)
             except ValueError:
                 abort(403)
+        # Der Supervisor entfernt X-Remote-User-* aus der Anfrage des Browsers und setzt sie selbst aus der
+        # HA-Sitzung; die IP-Prüfung oben stellt sicher, dass die Anfrage über ihn kam.
+        g.benutzer = request.headers.get("X-Remote-User-Id", "").strip()
+        if not BENUTZER_ID.match(g.benutzer):
+            abort(403, "Kein Home-Assistant-Benutzer übermittelt. Das Add-on bitte über die Seitenleiste öffnen.")
+        g.benutzer_name = (request.headers.get("X-Remote-User-Display-Name")
+                           or request.headers.get("X-Remote-User-Name") or "")[:100]
+        g.ist_admin = "system-admin" in request.headers.get("X-Remote-User-Groups", "").split(",")
         if request.method == "POST":
             token = request.form.get("csrf", "")
             if not hmac.compare_digest(token, app.config["CSRF"]):
@@ -91,8 +105,11 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.context_processor
     def vorlagen_werte():
-        return {"basis": request.headers.get("X-Ingress-Path", "").rstrip("/") + "/", "csrf": app.config["CSRF"]}
+        return {"basis": request.headers.get("X-Ingress-Path", "").rstrip("/") + "/", "csrf": app.config["CSRF"],
+                "benutzer_name": g.get("benutzer_name", "")}
 
+    from .schnittstelle import api
     from .views import bp
     app.register_blueprint(bp)
+    app.register_blueprint(api)
     return app

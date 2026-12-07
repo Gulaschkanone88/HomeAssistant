@@ -89,3 +89,5 @@ svg.diagramm .linie.r9 { stroke: var(--r9); } svg.diagramm .flaeche.r9, svg.diag
 .zeitraum a { padding: .2rem .6rem; border-radius: 6px; font-size: .85rem; border: 1px solid var(--linie); color: var(--text); }
 .zeitraum a.aktiv { background: var(--akzent); border-color: var(--akzent); color: #fff; }
 .titelzeile button.klein { padding: .45rem .9rem; font-size: 1rem; }
+
+.kopf .wer { margin-left: auto; color: var(--leise); font-size: .85rem; align-self: center; }

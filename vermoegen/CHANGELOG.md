@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.3.0
+
+Getrennte Daten je Home-Assistant-Benutzer: Das Add-on liest den angemeldeten Benutzer aus dem Ingress und zeigt
+jedem nur seine Konten, Depots, Sachwerte, Schulden und regelmäßigen Posten, auch Administratoren. Die Seitenleiste
+zeigt das Add-on jetzt allen Benutzern. Daten aus 0.2 kann ein Administrator in der Übersicht übernehmen.
+Neue Seite „Regelmäßig“ für geplante Einnahmen und Ausgaben mit Monatswerten, Sparquote, Kategorien, Fälligkeiten
+und Kontoprognose über zwölf Monate. Neue Integration für Assist und den MCP-Server, die das Add-on selbst
+installiert: 15 Werkzeuge zum Lesen und Eintragen, jeweils im Namen des Benutzers des Gesprächs. Datenbank-Migration
+auf Schema 3.
+
 ## 0.2.0
 
 Verlaufsdiagramme auf allen Seiten mit Zeitraum 1, 2, 5 Jahre oder alles: Gesamtvermögen mit Kategorien, je Liste

@@ -4,11 +4,12 @@ import os
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS konto (
     id INTEGER PRIMARY KEY,
+    benutzer TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     art TEXT NOT NULL DEFAULT 'giro',
     institut TEXT NOT NULL DEFAULT '',
@@ -35,6 +36,7 @@ CREATE INDEX IF NOT EXISTS umsatz_konto_datum ON umsatz (konto_id, datum);
 
 CREATE TABLE IF NOT EXISTS depot (
     id INTEGER PRIMARY KEY,
+    benutzer TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     institut TEXT NOT NULL DEFAULT '',
     notiz TEXT NOT NULL DEFAULT '',
@@ -49,7 +51,8 @@ CREATE TABLE IF NOT EXISTS wertpapier (
     art TEXT NOT NULL DEFAULT 'etf',
     symbol TEXT NOT NULL DEFAULT '',
     letzter_abruf_fehler TEXT NOT NULL DEFAULT '',
-    letzter_abruf TEXT NOT NULL DEFAULT ''
+    letzter_abruf TEXT NOT NULL DEFAULT '',
+    angelegt_von TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS transaktion (
     id INTEGER PRIMARY KEY,
@@ -78,6 +81,7 @@ CREATE TABLE IF NOT EXISTS kurs (
 
 CREATE TABLE IF NOT EXISTS sachwert (
     id INTEGER PRIMARY KEY,
+    benutzer TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     kategorie TEXT NOT NULL DEFAULT 'sonstiges',
     notiz TEXT NOT NULL DEFAULT '',
@@ -93,6 +97,7 @@ CREATE TABLE IF NOT EXISTS bewertung (
 
 CREATE TABLE IF NOT EXISTS schuld (
     id INTEGER PRIMARY KEY,
+    benutzer TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     glaeubiger TEXT NOT NULL DEFAULT '',
     ursprungsbetrag TEXT NOT NULL DEFAULT '0',
@@ -108,6 +113,21 @@ CREATE TABLE IF NOT EXISTS restschuld (
     datum TEXT NOT NULL,
     betrag TEXT NOT NULL,
     notiz TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS wiederkehrend (
+    id INTEGER PRIMARY KEY,
+    benutzer TEXT NOT NULL,
+    name TEXT NOT NULL,
+    art TEXT NOT NULL DEFAULT 'ausgabe',
+    betrag TEXT NOT NULL,
+    rhythmus INTEGER NOT NULL DEFAULT 1,
+    erste TEXT NOT NULL,
+    ende TEXT NOT NULL DEFAULT '',
+    konto_id INTEGER REFERENCES konto(id) ON DELETE SET NULL,
+    kategorie TEXT NOT NULL DEFAULT 'sonstiges',
+    notiz TEXT NOT NULL DEFAULT '',
+    aktiv INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS einstellung (
@@ -132,9 +152,17 @@ def verbinden(pfad=None) -> sqlite3.Connection:
     return con
 
 
+# Neue Spalten je Version: (Tabelle, Spalte, Definition). Angelegt wird nur, was fehlt; eine Tabelle, die
+# SCHEMA gerade erst erzeugt hat, hat die Spalte schon.
 MIGRATIONEN = {
-    2: ["ALTER TABLE wertpapier ADD COLUMN letzter_abruf TEXT NOT NULL DEFAULT ''"],
+    2: [("wertpapier", "letzter_abruf", "TEXT NOT NULL DEFAULT ''")],
+    3: [(t, "benutzer", "TEXT NOT NULL DEFAULT ''") for t in ("konto", "depot", "sachwert", "schuld")]
+       + [("wertpapier", "angelegt_von", "TEXT NOT NULL DEFAULT ''")],
 }
+
+# Indizes erst nach den Migrationen, weil sie Spalten aus späteren Versionen brauchen
+INDIZES = [f"CREATE INDEX IF NOT EXISTS {t}_benutzer ON {t} (benutzer)"
+           for t in ("konto", "depot", "sachwert", "schuld", "wiederkehrend")]
 
 
 def einrichten(con: sqlite3.Connection) -> None:
@@ -146,8 +174,12 @@ def einrichten(con: sqlite3.Connection) -> None:
         zeile = con.execute("SELECT wert FROM einstellung WHERE schluessel = 'schema'").fetchone()
         stand = int(zeile[0]) if zeile else 1
     for version in range(stand + 1, SCHEMA_VERSION + 1):
-        for sql in MIGRATIONEN.get(version, []):
-            con.execute(sql)
+        for tabelle, spalte, definition in MIGRATIONEN.get(version, []):
+            vorhanden = {r[1] for r in con.execute(f"PRAGMA table_info({tabelle})")}
+            if spalte not in vorhanden:
+                con.execute(f"ALTER TABLE {tabelle} ADD COLUMN {spalte} {definition}")
+    for sql in INDIZES:
+        con.execute(sql)
     con.execute(
         "INSERT INTO einstellung (schluessel, wert) VALUES ('schema', ?) "
         "ON CONFLICT (schluessel) DO UPDATE SET wert = excluded.wert", (str(SCHEMA_VERSION),)

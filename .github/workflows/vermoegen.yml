@@ -23,6 +23,18 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements.txt pytest
       - run: python -m pytest -q tests
+  integration:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vermoegen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r tests_integration/requirements.txt -r requirements.txt
+      - run: python -m pytest -q -p no:sugar -c tests_integration/pytest.ini tests_integration
   image:
     runs-on: ubuntu-latest
     steps:

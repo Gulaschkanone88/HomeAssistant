@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "makros.html" import betrag, loeschen %}
+{% block titel %}Regelmäßig – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile"><h1>Regelmäßige Einnahmen und Ausgaben</h1><a class="knopf" href="regelmaessig/neu">Neuer Posten</a></div>
+<p class="leise">Geplante Posten, die nichts buchen. Die Monatswerte sind der Durchschnitt der nächsten zwölf Monate;
+  vierteljährliche und jährliche Posten zählen anteilig, befristete nur bis zu ihrem Ende.</p>
+
+<section class="kacheln">
+  <div class="kachel"><span>Einnahmen je Monat</span><strong>{{ betrag(a.einnahmen) }}</strong></div>
+  <div class="kachel"><span>Ausgaben je Monat</span><strong class="neg">{{ a.ausgaben|euro }}</strong></div>
+  <div class="kachel gross"><span>Überschuss je Monat</span><strong>{{ betrag(a.ueberschuss, true) }}</strong></div>
+  <div class="kachel"><span>Sparquote</span><strong>{{ a.sparquote|prozent if a.sparquote is not none else '–' }}</strong>
+    <small>Sparposten {{ a.sparen|euro }} plus Überschuss</small></div>
+  {% if a.tilgung %}<div class="kachel"><span>Kreditraten je Monat</span><strong class="neg">{{ a.tilgung|euro }}</strong></div>{% endif %}
+</section>
+
+<section class="diagrammbox">
+  <div class="titelzeile"><h2>Prognose Kontostand, 12 Monate</h2></div>
+  {{ diagramm }}
+  <p class="leise">Summe der aktiven Konten heute ({{ prognose[0][1]|euro }}), fortgeschrieben nur mit diesen Posten.
+    Einmalige Ausgaben, Zinsen und Kursänderungen kennt die Prognose nicht.</p>
+</section>
+
+{% for art, titel in (('einnahme', 'Einnahmen'), ('ausgabe', 'Ausgaben')) %}
+<h2>{{ titel }}</h2>
+<table>
+  <thead><tr><th>Bezeichnung</th><th>Kategorie</th><th>Rhythmus</th><th class="zahl">Betrag</th><th class="zahl">je Monat</th><th>Nächste</th><th>Konto</th><th></th></tr></thead>
+  {% for e, monat, naechste in zeilen if e.art == art %}
+  <tr class="{{ 'inaktiv' if not e.aktiv or (e.ende and e.ende < heute) }}">
+    <td><a href="regelmaessig/{{ e.id }}/bearbeiten">{{ e.name }}</a>{% if e.notiz %}<br><small>{{ e.notiz }}</small>{% endif %}</td>
+    <td class="leise">{{ kategorien.get(e.kategorie, e.kategorie) }}</td>
+    <td>{{ rhythmen.get(e.rhythmus, e.rhythmus ~ ' Monate') }}{% if e.ende %}<br><small>bis {{ e.ende|datum }}</small>{% endif %}</td>
+    <td class="zahl">{{ e.betrag|euro }}</td>
+    <td class="zahl">{{ betrag(monat) }}</td>
+    <td>{{ naechste|datum if naechste else '–' }}</td>
+    <td class="leise">{{ e.konto_name or '' }}</td>
+    <td>{{ loeschen('regelmaessig/' ~ e.id ~ '/loeschen', '„' ~ e.name ~ '“ löschen?') }}</td>
+  </tr>
+  {% else %}<tr><td colspan="8" class="leise">Keine {{ titel }} erfasst.</td></tr>{% endfor %}
+</table>
+{% endfor %}
+
+<section class="spalten">
+  <div>
+    <h2>Nach Kategorie (je Monat)</h2>
+    <table>
+      {% for art, kategorie, wert in nach_kategorie %}
+      <tr><td>{{ kategorien.get(kategorie, kategorie) }}</td><td class="leise">{{ 'Einnahme' if art == 'einnahme' else 'Ausgabe' }}</td>
+        <td class="zahl {{ 'neg' if art == 'ausgabe' }}">{{ wert|euro }}</td></tr>
+      {% else %}<tr><td class="leise">Noch nichts geplant.</td></tr>{% endfor %}
+    </table>
+  </div>
+  <div>
+    <h2>Fällig in den nächsten 60 Tagen</h2>
+    <table>
+      {% for tag, e in naechste %}
+      <tr><td>{{ tag|datum }}</td><td>{{ e.name }}</td><td class="zahl {{ 'neg' if e.art == 'ausgabe' }}">{{ e.betrag|euro }}</td></tr>
+      {% else %}<tr><td class="leise">Nichts fällig.</td></tr>{% endfor %}
+    </table>
+  </div>
+</section>
+{% endblock %}

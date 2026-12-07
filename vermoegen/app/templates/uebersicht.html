@@ -1,13 +1,27 @@
 {% extends "base.html" %}
-{% from "makros.html" import betrag, diagramm_block with context %}
+{% from "makros.html" import betrag, csrf_feld, diagramm_block with context %}
 {% block inhalt %}
 <h1>Übersicht</h1>
+{% if altdaten %}
+<section class="hinweise">
+  <h2>Daten aus einer früheren Version</h2>
+  <p>{{ altdaten }} Posten (Konten, Depots, Sachwerte, Schulden) stammen aus der Zeit vor der Trennung nach Benutzern
+    und sind deshalb für niemanden sichtbar. Als Administrator können Sie sie übernehmen; danach sieht nur Ihr
+    Benutzer sie.</p>
+  <form method="post" action="altdaten/uebernehmen" data-frage="Alle {{ altdaten }} Posten Ihrem Benutzer zuordnen?">
+    {{ csrf_feld() }}<button>Daten übernehmen</button>
+  </form>
+</section>
+{% endif %}
 <section class="kacheln">
   <div class="kachel gross"><span>Nettovermögen</span><strong>{{ betrag(v.netto) }}</strong></div>
   <a class="kachel" href="konten"><span>Konten</span><strong>{{ betrag(v.summe_konten) }}</strong></a>
   <a class="kachel" href="depots"><span>Depots</span><strong>{{ betrag(v.summe_depots) }}</strong></a>
   <a class="kachel" href="sachwerte"><span>Sachwerte</span><strong>{{ betrag(v.summe_sachwerte) }}</strong></a>
   <a class="kachel" href="schulden"><span>Schulden</span><strong class="neg">{{ v.summe_schulden|euro }}</strong></a>
+  {% if regel.einnahmen or regel.ausgaben %}
+  <a class="kachel" href="regelmaessig"><span>Überschuss je Monat (geplant)</span><strong>{{ betrag(regel.ueberschuss, true) }}</strong></a>
+  {% endif %}
 </section>
 
 {% if hinweise %}

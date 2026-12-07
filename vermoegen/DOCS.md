@@ -5,6 +5,25 @@ und ist nur über Home Assistant (Ingress) erreichbar; das Add-on öffnet keinen
 Supervisor an. Alle Daten liegen in einer SQLite-Datenbank unter `/data` und sind damit in jedem Home-Assistant-Backup
 enthalten. Wer das Backup lesen kann, kann auch die Vermögensdaten lesen; Backups deshalb mit Passwort verschlüsseln.
 
+## Benutzer
+
+Jeder Home-Assistant-Benutzer hat seine eigenen Daten und sieht nur diese, auch Administratoren. Das Add-on erkennt
+den Benutzer an der Kennung, die der Supervisor bei jedem Aufruf über die Seitenleiste mitschickt; der Browser kann
+sie nicht fälschen, weil der Supervisor solche Angaben aus der Anfrage entfernt und selbst setzt. Oben rechts steht,
+als wer man angemeldet ist. Die Seitenleiste zeigt das Add-on allen Benutzern, nicht nur Administratoren.
+
+Die Trennung schützt die Benutzer voreinander in der Oberfläche und über den Assistenten. Sie schützt nicht vor
+Administratoren mit Zugriff auf Dateien oder Backups: Die Datenbank ist nicht verschlüsselt, und wer sie öffnet, sieht
+alles.
+
+Wertpapiere sind gemeinsame Stammdaten: Name, ISIN, Abrufsymbol und Kurse gibt es je ISIN einmal. Ein Benutzer sieht
+ein Wertpapier, wenn er es angelegt hat oder es in einem seiner Depots liegt; welche Depots und Bestände ein anderer
+hat, sieht er nicht. Ändert jemand das Symbol oder trägt einen Kurs von Hand ein, gilt das für alle, die dieses
+Wertpapier halten.
+
+Daten aus Version 0.2 gehören noch keinem Benutzer und sind deshalb zunächst unsichtbar. Ein Administrator sieht in
+der Übersicht einen Hinweis und kann sie mit „Daten übernehmen“ seinem Benutzer zuordnen.
+
 ## Was erfasst wird
 
 **Konten** (Giro, Tagesgeld, Festgeld, Kreditkarte, Bargeld) führen einen Anfangssaldo zu einem Stichtag. Umsätze nach
@@ -32,6 +51,18 @@ die Restschuld bis zum nächsten Eintrag stehen.
 
 Die **Übersicht** zeigt das Nettovermögen (Konten + Depots + Sachwerte − Schulden). Inaktive Posten fehlen in den
 heutigen Summen, zählen im Verlauf aber mit; wer ein Konto auflöst, gleicht es vorher auf 0 ab.
+
+**Regelmäßige Einnahmen und Ausgaben** (Gehalt, Miete, Versicherungen, Abos, Sparpläne, Kreditraten) sind Planung:
+Das Add-on bucht sie nie, tatsächliche Zahlungen bleiben Kontoumsätze. Jeder Posten hat einen Betrag je Fälligkeit,
+einen Rhythmus (monatlich, alle 2 Monate, vierteljährlich, halbjährlich, jährlich), eine erste und optional eine
+letzte Fälligkeit, eine Kategorie und optional ein Konto. Fällig ist er jeweils am selben Tag des Monats wie die
+erste Fälligkeit, in kürzeren Monaten am Monatsletzten. Die Seite „Regelmäßig“ zeigt Einnahmen, Ausgaben und
+Überschuss je Monat als Durchschnitt der nächsten zwölf Monate (jährliche Posten zählen also mit einem Zwölftel,
+befristete nur bis zu ihrem Ende), die Sparquote (Posten der Kategorie „Sparen / Sparplan“ plus Überschuss, geteilt
+durch die Einnahmen), die Summen je Kategorie, die Fälligkeiten der nächsten 60 Tage und eine Prognose der Konten für
+zwölf Monate: die Summe der aktiven Konten heute, fortgeschrieben nur mit diesen Posten. Ändert sich ein Betrag zu
+einem Datum, etwa bei einer Gehaltserhöhung, den alten Posten mit einer letzten Fälligkeit beenden und einen neuen
+anlegen; der Assistent macht das mit „ab“ selbst.
 
 ## Diagramme
 
@@ -69,6 +100,28 @@ Euro-Handelsplatz (bevorzugt Xetra, dann Frankfurt, Stuttgart und weitere) und �
 gleichem Namen und echter Kurshistorie. Das gefundene Symbol steht beim Wertpapier und lässt sich dort ändern; findet
 die Suche nichts, das Symbol von Hand eintragen, z. B. `EUNL.DE`. Kurse in anderen Währungen werden abgelehnt, weil
 das Add-on nicht umrechnet. Von Hand eingetragene Kurse überschreibt der Abruf nie.
+
+## Assistent und MCP
+
+Das Add-on bringt eine Home-Assistant-Integration mit, die seine Daten als Werkzeuge für Assist und den MCP-Server
+von Home Assistant bereitstellt. Beim Start kopiert es sie nach `/config/custom_components/vermoegen` und legt dort
+Adresse und Schlüssel der internen Schnittstelle ab (`verbindung.json`, nur für Home Assistant lesbar). Eine Meldung
+in Home Assistant sagt, wenn sie neu ist oder aktualisiert wurde. Einrichten:
+
+1. Home Assistant neu starten.
+2. Unter Einstellungen → Geräte & Dienste → Integration hinzufügen „Vermögen“ wählen.
+3. In der Integration „Model Context Protocol Server“ (oder beim Sprachassistenten) unter „Steuerung von Home
+   Assistant“ zusätzlich die API „Vermögen“ einschalten.
+
+Die Werkzeuge lesen Übersicht, Konten mit Umsätzen, Depots, Wertpapiere, Sachwerte und Schulden, Verläufe und die
+regelmäßigen Posten und tragen Umsätze, Saldenabgleiche, Transaktionen, Kurse, Bewertungen, Restschulden und
+regelmäßige Posten ein. Bei regelmäßigen Posten lassen sich außerdem Betrag, Ende und Aktiv ändern. Alles andere
+Ändern und jedes Löschen geht nur in der Oberfläche.
+
+Jeder Aufruf gilt für den Home-Assistant-Benutzer, dem das Gespräch gehört: beim MCP-Server der Benutzer, dessen
+Zugriffstoken der MCP-Client verwendet, bei Assist der angemeldete Benutzer der App. Wer mehrere Benutzer hat, gibt
+jedem MCP-Client das Token des jeweiligen Benutzers. Sprachsatelliten ohne angemeldeten Benutzer bekommen eine
+Fehlermeldung statt Daten.
 
 ## Optionen
 

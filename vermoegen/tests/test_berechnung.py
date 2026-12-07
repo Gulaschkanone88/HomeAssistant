@@ -4,7 +4,7 @@ from app import berechnung as b
 
 
 def konto(con, saldo="1000", am="2025-01-31"):
-    cur = con.execute("INSERT INTO konto (name, anfangssaldo, anfangsdatum) VALUES ('Giro', ?, ?)", (saldo, am))
+    cur = con.execute("INSERT INTO konto (name, anfangssaldo, anfangsdatum, benutzer) VALUES ('Giro', ?, ?, 'u')", (saldo, am))
     con.commit()
     return con.execute("SELECT * FROM konto WHERE id = ?", (cur.lastrowid,)).fetchone()
 
@@ -60,15 +60,16 @@ def test_komplettverkauf_setzt_einstand_zurueck(con):
 
 def test_vermoegen_und_verlauf(con):
     konto(con, "5000", "2024-12-31")
-    con.execute("INSERT INTO sachwert (id, name) VALUES (1, 'Auto')")
+    con.execute("INSERT INTO sachwert (id, name, benutzer) VALUES (1, 'Auto', 'u')")
     con.execute("INSERT INTO bewertung (sachwert_id, datum, wert) VALUES (1, '2025-01-01', '12000')")
-    con.execute("INSERT INTO schuld (id, name, ursprungsbetrag, beginn) VALUES (1, 'Autokredit', '10000', '2025-01-01')")
+    con.execute("INSERT INTO schuld (id, name, ursprungsbetrag, beginn, benutzer) "
+                "VALUES (1, 'Autokredit', '10000', '2025-01-01', 'u')")
     con.execute("INSERT INTO restschuld (schuld_id, datum, betrag) VALUES (1, '2025-06-30', '8000')")
     con.commit()
-    v = b.vermoegen(con, "2025-03-31")
+    v = b.vermoegen(con, "2025-03-31", benutzer="u")
     assert (v.summe_konten, v.summe_sachwerte, v.summe_schulden, v.netto) == (5000, 12000, 10000, 7000)
-    assert b.vermoegen(con, "2025-07-01").netto == 9000
-    punkte = b.verlauf(con, 24, bis="2025-07-15")
+    assert b.vermoegen(con, "2025-07-01", benutzer="u").netto == 9000
+    punkte = b.verlauf(con, 24, bis="2025-07-15", benutzer="u")
     assert punkte[0][0] == "2024-12-31" and punkte[-1] == ("2025-07-15", Decimal("9000"))
     assert len(punkte) == 8
 
@@ -107,3 +108,13 @@ def test_restschuld_wird_mit_rate_fortgeschrieben(con):
     assert b.schuld_stand(con, s, "2025-03-31") == 10500
     assert b.schuld_stand(con, s, "2025-04-01") == Decimal("9492.50")
     assert b.volle_monate("2025-01-31", "2025-02-28") == 0
+
+
+def test_vermoegen_nur_eigene_posten(con):
+    konto(con, "5000", "2024-12-31")
+    con.execute("INSERT INTO konto (name, anfangssaldo, anfangsdatum, benutzer) VALUES ('Fremd', '700', '2024-12-31', 'x')")
+    con.commit()
+    assert b.vermoegen(con, "2025-03-31", benutzer="u").netto == 5000
+    assert b.vermoegen(con, "2025-03-31", benutzer="x").netto == 700
+    assert b.vermoegen(con, "2025-03-31", benutzer="niemand").netto == 0
+    assert b.fruehestes_datum(con, "niemand") is None

@@ -1,0 +1,16 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Vermögen (wealth)",
+        "description": "Connects Home Assistant to the Vermögen add-on. Its tools then become available to Assist and the MCP Server integration as the API “Vermögen”."
+      }
+    },
+    "error": {
+      "nicht_erreichbar": "The Vermögen add-on is not reachable. Is it running, and was Home Assistant restarted after installation?"
+    },
+    "abort": {
+      "already_configured": "Vermögen is already configured."
+    }
+  }
+}
