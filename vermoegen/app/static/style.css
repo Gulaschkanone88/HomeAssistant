@@ -1,6 +1,7 @@
 :root {
   --hg: #fafafa; --karte: #fff; --text: #1c1c1c; --leise: #6b6b6b; --linie: #e3e3e3;
-  --akzent: #03a9f4; --pos: #2e7d32; --neg: #c62828; --hinweis: #fff8e1; --ok: #e8f5e9; --fehler: #ffebee;
+  --akzent: #03a9f4; --pos: #2e7d32;
+  --r1: #03a9f4; --r2: #43a047; --r3: #8e24aa; --r4: #fb8c00; --r5: #e53935; --r6: #00897b; --r7: #6d4c41; --r8: #3949ab; --r9: #c0ca33; --neg: #c62828; --hinweis: #fff8e1; --ok: #e8f5e9; --fehler: #ffebee;
 }
 @media (prefers-color-scheme: dark) {
   :root { --hg: #111; --karte: #1c1c1c; --text: #e6e6e6; --leise: #9a9a9a; --linie: #333;
@@ -66,7 +67,25 @@ svg.diagramm { width: 100%; height: auto; background: var(--karte); border: 1px 
 svg.diagramm text { font-size: 11px; fill: var(--leise); }
 svg.diagramm .gitter { stroke: var(--linie); }
 svg.diagramm .null { stroke: var(--leise); }
-svg.diagramm .linie { fill: none; stroke: var(--akzent); stroke-width: 2.5; }
-svg.diagramm .flaeche { fill: var(--akzent); opacity: .12; }
-svg.diagramm circle { fill: var(--akzent); }
+svg.diagramm .linie { fill: none; stroke-width: 2.5; stroke-linejoin: round; }
+svg.diagramm .linie.gestrichelt { stroke-dasharray: 6 4; stroke-width: 2; }
+svg.diagramm .flaeche { opacity: .12; }
+svg.diagramm circle.unsichtbar { opacity: 0; }
+svg.diagramm .linie.r1 { stroke: var(--r1); } svg.diagramm .flaeche.r1, svg.diagramm circle.r1, .legende i.r1 { fill: var(--r1); background: var(--r1); }
+svg.diagramm .linie.r2 { stroke: var(--r2); } svg.diagramm .flaeche.r2, svg.diagramm circle.r2, .legende i.r2 { fill: var(--r2); background: var(--r2); }
+svg.diagramm .linie.r3 { stroke: var(--r3); } svg.diagramm .flaeche.r3, svg.diagramm circle.r3, .legende i.r3 { fill: var(--r3); background: var(--r3); }
+svg.diagramm .linie.r4 { stroke: var(--r4); } svg.diagramm .flaeche.r4, svg.diagramm circle.r4, .legende i.r4 { fill: var(--r4); background: var(--r4); }
+svg.diagramm .linie.r5 { stroke: var(--r5); } svg.diagramm .flaeche.r5, svg.diagramm circle.r5, .legende i.r5 { fill: var(--r5); background: var(--r5); }
+svg.diagramm .linie.r6 { stroke: var(--r6); } svg.diagramm .flaeche.r6, svg.diagramm circle.r6, .legende i.r6 { fill: var(--r6); background: var(--r6); }
+svg.diagramm .linie.r7 { stroke: var(--r7); } svg.diagramm .flaeche.r7, svg.diagramm circle.r7, .legende i.r7 { fill: var(--r7); background: var(--r7); }
+svg.diagramm .linie.r8 { stroke: var(--r8); } svg.diagramm .flaeche.r8, svg.diagramm circle.r8, .legende i.r8 { fill: var(--r8); background: var(--r8); }
+svg.diagramm .linie.r9 { stroke: var(--r9); } svg.diagramm .flaeche.r9, svg.diagramm circle.r9, .legende i.r9 { fill: var(--r9); background: var(--r9); }
+.legende { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: .5rem .25rem 0; font-size: .85rem; color: var(--leise); }
+.legende i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: .4rem; vertical-align: middle; }
+.legende i.gestrichelt { background: repeating-linear-gradient(90deg, var(--r5) 0 5px, transparent 5px 8px) !important; }
+.diagrammbox { margin-bottom: 1rem; }
+.diagrammbox h2 { margin: 1rem 0 .5rem; }
+.zeitraum { display: flex; gap: .25rem; }
+.zeitraum a { padding: .2rem .6rem; border-radius: 6px; font-size: .85rem; border: 1px solid var(--linie); color: var(--text); }
+.zeitraum a.aktiv { background: var(--akzent); border-color: var(--akzent); color: #fff; }
 .titelzeile button.klein { padding: .45rem .9rem; font-size: 1rem; }

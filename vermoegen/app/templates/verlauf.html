@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "makros.html" import betrag, csrf_feld, loeschen %}
+{% from "makros.html" import betrag, csrf_feld, loeschen, diagramm_block with context %}
 {% block titel %}{{ e.name }} – Vermögen{% endblock %}
 {% block inhalt %}
 {% set pfad = 'sachwerte' if art == 'sachwert' else 'schulden' %}
@@ -16,8 +16,12 @@
   {% if e.zinssatz %} · {{ e.zinssatz|eingabe }} % Sollzins{% endif %}{% if e.rate %} · Rate {{ e.rate|euro }}{% endif %}{% if not e.aktiv %} · inaktiv{% endif %}</p>
   <p class="saldo">Restschuld: <span class="neg">{{ wert|euro }}</span> · getilgt {{ getilgt|euro }}
   {% if zinsen_monat is not none %} · Zinsen im Monat etwa {{ zinsen_monat|euro }}{% endif %}</p>
+  {% if berechnet_ab %}<p class="leise">Berechnet aus Rate und Zins ab dem Stand vom {{ berechnet_ab|datum }}.
+  Mit einem neuen Eintrag vom Kontoauszug wird der Wert wieder genau.</p>{% endif %}
 {% endif %}
 {% if e.notiz %}<p>{{ e.notiz }}</p>{% endif %}
+
+{{ diagramm_block("Verlauf", diagramm, zeitraum) }}
 
 <section class="spalten">
   <form method="post" action="{{ pfad }}/{{ e.id }}/eintrag" class="karte">

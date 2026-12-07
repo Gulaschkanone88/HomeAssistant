@@ -1,7 +1,9 @@
 {% extends "base.html" %}
+{% from "makros.html" import diagramm_block with context %}
 {% block titel %}Schulden – Vermögen{% endblock %}
 {% block inhalt %}
 <div class="titelzeile"><h1>Schulden</h1><a class="knopf" href="schulden/neu">Neue Schuld</a></div>
+{{ diagramm_block("Verlauf Restschuld", diagramm, zeitraum) }}
 <table>
   <thead><tr><th>Bezeichnung</th><th>Gläubiger</th><th class="zahl">Zins</th><th class="zahl">Rate</th><th class="zahl">Restschuld</th></tr></thead>
   {% for s, stand in schulden %}

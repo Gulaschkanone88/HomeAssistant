@@ -11,7 +11,7 @@ from flask import Flask, abort, g, request
 
 from . import db, geld
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 def optionen() -> dict:
@@ -37,6 +37,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         ERLAUBTE_IP=os.environ.get("VERMOEGEN_ERLAUBTE_IP", ""),
         DB_PFAD=None,
     )
+    einstellungen = optionen()
+    app.config["KURSABRUF"] = bool(einstellungen.get("kursabruf", False))
+    app.config["KURSABRUF_STUNDEN"] = int(einstellungen.get("kursabruf_stunden", 4))
     if test_config:
         app.config.update(test_config)
     geheimnis = _geheimnis()
@@ -83,7 +86,8 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.jinja_env.filters.update(
         euro=geld.euro, dez=lambda w: geld.zahl(w, leer_ist_null=True), stueck=geld.stueck, prozent=geld.prozent, datum=geld.datum_de, eingabe=geld.eingabe_zahl,
     )
-    app.jinja_env.globals.update(version=__version__)
+    from .berechnung import ZEITRAEUME
+    app.jinja_env.globals.update(version=__version__, csrf=app.config["CSRF"], zeitraeume=ZEITRAEUME)
 
     @app.context_processor
     def vorlagen_werte():

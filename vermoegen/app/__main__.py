@@ -4,14 +4,13 @@ import logging
 
 from waitress import serve
 
-from . import create_app, kurse, optionen
+from . import create_app, kurse
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 if __name__ == "__main__":
     app = create_app()
-    einstellungen = optionen()
-    if einstellungen.get("kursabruf"):
-        kurse.zeitplan_starten(einstellungen.get("kursabruf_uhrzeit", "22:15"))
-        logging.info("Täglicher Kursabruf um %s aktiv", einstellungen.get("kursabruf_uhrzeit", "22:15"))
+    if app.config["KURSABRUF"]:
+        kurse.zeitplan_starten(app.config["KURSABRUF_STUNDEN"])
+        logging.info("Kursabruf alle %s Stunden aktiv", app.config["KURSABRUF_STUNDEN"])
     serve(app, host="0.0.0.0", port=8099, threads=4, ident="vermoegen")

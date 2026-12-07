@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% from "makros.html" import betrag %}
+{% from "makros.html" import betrag, diagramm_block with context %}
 {% block titel %}Konten – Vermögen{% endblock %}
 {% block inhalt %}
 <div class="titelzeile"><h1>Konten</h1><a class="knopf" href="konten/neu">Neues Konto</a></div>
+{{ diagramm_block("Verlauf", diagramm, zeitraum) }}
 <table>
   <thead><tr><th>Name</th><th>Art</th><th>Bank</th><th class="zahl">Saldo heute</th></tr></thead>
   {% for k, saldo in konten %}

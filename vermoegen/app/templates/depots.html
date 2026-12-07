@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% from "makros.html" import betrag %}
+{% from "makros.html" import betrag, diagramm_block with context %}
 {% block titel %}Depots – Vermögen{% endblock %}
 {% block inhalt %}
 <div class="titelzeile"><h1>Depots</h1><a class="knopf" href="depots/neu">Neues Depot</a></div>
+{{ diagramm_block("Verlauf Marktwert", diagramm, zeitraum) }}
 <table>
   <thead><tr><th>Name</th><th>Bank / Broker</th><th class="zahl">Wert heute</th></tr></thead>
   {% for d, wert in depots %}

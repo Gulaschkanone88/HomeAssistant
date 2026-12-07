@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "makros.html" import betrag, csrf_feld, loeschen %}
+{% from "makros.html" import betrag, csrf_feld, loeschen, diagramm_block with context %}
 {% block titel %}{{ k.name }} – Vermögen{% endblock %}
 {% block inhalt %}
 <div class="titelzeile">
@@ -10,6 +10,8 @@
 <p class="leise">{{ kontoarten.get(k.art, k.art) }}{% if k.institut %} · {{ k.institut }}{% endif %}{% if k.iban %} · {{ k.iban }}{% endif %}
  · Anfangssaldo {{ k.anfangssaldo|euro }} am {{ k.anfangsdatum|datum }}{% if not k.aktiv %} · inaktiv{% endif %}</p>
 <p class="saldo">Saldo heute: {% if saldo is none %}–{% else %}{{ betrag(saldo) }}{% endif %}</p>
+
+{{ diagramm_block("Saldoverlauf", diagramm, zeitraum) }}
 
 <section class="spalten">
   <form method="post" action="konten/{{ k.id }}/umsatz" class="karte">

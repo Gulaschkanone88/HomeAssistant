@@ -145,14 +145,38 @@ def sachwert_wert(con, sachwert_id: int, stichtag: str) -> Decimal:
     return zahl(zeile["wert"]) if zeile else NULL
 
 
-def schuld_stand(con, schuld, stichtag: str) -> Decimal:
+def volle_monate(von: str, bis: str) -> int:
+    monate = (int(bis[:4]) - int(von[:4])) * 12 + int(bis[5:7]) - int(von[5:7])
+    if int(bis[8:10]) < int(von[8:10]):
+        monate -= 1
+    return max(monate, 0)
+
+
+def schuld_stand(con, schuld, stichtag: str, *, mit_herkunft=False):
+    """Restschuld zum Stichtag.
+
+    Ausgangspunkt ist der letzte Eintrag bis zum Stichtag, sonst der Ursprungsbetrag zu Beginn. Sind Sollzins
+    und Rate hinterlegt, wird ab dort je vollem Monat wie bei einem Annuitätendarlehen fortgeschrieben:
+    Zinsen auf die Restschuld kommen dazu, die Rate geht ab. Der nächste echte Eintrag ersetzt die Rechnung.
+    """
     if stichtag < schuld["beginn"]:
-        return NULL
+        return (NULL, None) if mit_herkunft else NULL
     zeile = con.execute(
-        "SELECT betrag FROM restschuld WHERE schuld_id = ? AND datum <= ? ORDER BY datum DESC, id DESC LIMIT 1",
+        "SELECT betrag, datum FROM restschuld WHERE schuld_id = ? AND datum <= ? ORDER BY datum DESC, id DESC LIMIT 1",
         (schuld["id"], stichtag),
     ).fetchone()
-    return zahl(zeile["betrag"]) if zeile else zahl(schuld["ursprungsbetrag"])
+    stand, ab = (zahl(zeile["betrag"]), zeile["datum"]) if zeile else (zahl(schuld["ursprungsbetrag"]), schuld["beginn"])
+    berechnet = False
+    zins = zahl(schuld["zinssatz"], leer_ist_null=True)
+    rate = zahl(schuld["rate"], leer_ist_null=True)
+    if rate > 0:
+        for _ in range(volle_monate(ab, stichtag)):
+            if stand <= 0:
+                break
+            stand = max(stand * (1 + zins / 1200) - rate, NULL)
+            berechnet = True
+    stand = stand.quantize(Decimal("0.01"))
+    return (stand, ab if berechnet else None) if mit_herkunft else stand
 
 
 # ---------------------------------------------------------------- Gesamt
@@ -222,23 +246,72 @@ def monatsenden(bis: str, monate: int) -> list[str]:
     return list(reversed(ergebnis))
 
 
-def verlauf(con, monate: int = 24, bis: str | None = None) -> list[tuple[str, Decimal]]:
-    """Nettovermögen an den letzten Monatsenden und heute.
+ZEITRAEUME = {"12": ("1 Jahr", 12), "24": ("2 Jahre", 24), "60": ("5 Jahre", 60), "alle": ("alles", None)}
+
+
+def stichtage(start: str | None, bis: str, monate: int | None) -> list[str]:
+    """Monatsenden im Zeitraum, dazu der Beginn (wenn er im Zeitraum liegt) und der Stichtag selbst."""
+    if not start or start > bis:
+        return []
+    if monate is None:
+        monate = (int(bis[:4]) - int(start[:4])) * 12 + int(bis[5:7]) - int(start[5:7]) + 1
+    enden = monatsenden(bis, max(monate, 1))
+    punkte = [d for d in enden if d >= start] + [bis]
+    if start >= enden[0]:
+        punkte.append(start)
+    return sorted(set(punkte))
+
+
+def fruehestes_datum(con) -> str | None:
+    werte = [r[0] for r in con.execute(
+        """SELECT MIN(anfangsdatum) FROM konto UNION ALL SELECT MIN(datum) FROM transaktion
+           UNION ALL SELECT MIN(datum) FROM bewertung UNION ALL SELECT MIN(beginn) FROM schuld""") if r[0]]
+    return min(werte) if werte else None
+
+
+def verlauf_gesamt(con, monate: int | None = 24, bis: str | None = None) -> list[Vermoegen]:
+    """Vermögen an den Monatsenden und heute.
 
     Nicht aktive Posten zählen mit, sonst würde ein aufgelöstes Konto die Vergangenheit verfälschen.
-    Der Verlauf beginnt beim frühesten Datum, zu dem es überhaupt Angaben gibt.
     """
     bis = bis or heute()
-    frueheste = [
-        r[0]
-        for r in con.execute(
-            """SELECT MIN(anfangsdatum) FROM konto UNION ALL SELECT MIN(datum) FROM transaktion
-               UNION ALL SELECT MIN(datum) FROM bewertung UNION ALL SELECT MIN(beginn) FROM schuld"""
-        )
-        if r[0]
-    ]
-    if not frueheste:
-        return []
-    start = min(frueheste)
-    punkte = [d for d in monatsenden(bis, monate) if d >= start] + [bis]
-    return [(d, vermoegen(con, d, nur_aktive=False).netto) for d in punkte]
+    return [vermoegen(con, d, nur_aktive=False) for d in stichtage(fruehestes_datum(con), bis, monate)]
+
+
+def verlauf(con, monate: int | None = 24, bis: str | None = None) -> list[tuple[str, Decimal]]:
+    return [(v.stichtag, v.netto) for v in verlauf_gesamt(con, monate, bis)]
+
+
+def konto_verlauf(con, konto, monate, bis=None):
+    bis = bis or heute()
+    return [(d, konto_saldo(con, konto, d)) for d in stichtage(konto["anfangsdatum"], bis, monate)]
+
+
+def depot_verlauf(con, depot_id: int, monate, bis=None):
+    """[(datum, marktwert, einstand)] für offene Positionen."""
+    bis = bis or heute()
+    start = con.execute("SELECT MIN(datum) FROM transaktion WHERE depot_id = ?", (depot_id,)).fetchone()[0]
+    ergebnis = []
+    for d in stichtage(start, bis, monate):
+        offen = [p for p in depot_positionen(con, depot_id, d) if p.offen]
+        ergebnis.append((d, sum((p.marktwert for p in offen), NULL), sum((p.einstand for p in offen), NULL)))
+    return ergebnis
+
+
+def sachwert_verlauf(con, sachwert_id: int, monate, bis=None):
+    bis = bis or heute()
+    start = con.execute("SELECT MIN(datum) FROM bewertung WHERE sachwert_id = ?", (sachwert_id,)).fetchone()[0]
+    return [(d, sachwert_wert(con, sachwert_id, d)) for d in stichtage(start, bis, monate)]
+
+
+def schuld_verlauf(con, schuld, monate, bis=None):
+    bis = bis or heute()
+    return [(d, schuld_stand(con, schuld, d)) for d in stichtage(schuld["beginn"], bis, monate)]
+
+
+def kurs_verlauf(con, wertpapier_id: int, monate, bis=None):
+    bis = bis or heute()
+    von = "0000-00-00" if monate is None else monatsenden(bis, monate + 1)[0]
+    return [(r["datum"], zahl(r["kurs"])) for r in con.execute(
+        "SELECT datum, kurs FROM kurs WHERE wertpapier_id = ? AND datum > ? AND datum <= ? ORDER BY datum",
+        (wertpapier_id, von, bis))]

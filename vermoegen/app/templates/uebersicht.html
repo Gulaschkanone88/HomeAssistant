@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "makros.html" import betrag %}
+{% from "makros.html" import betrag, diagramm_block with context %}
 {% block inhalt %}
 <h1>Übersicht</h1>
 <section class="kacheln">
@@ -14,7 +14,8 @@
 <section class="hinweise"><h2>Hinweise</h2><ul>{% for h in hinweise %}<li>{{ h }}</li>{% endfor %}</ul></section>
 {% endif %}
 
-<section><h2>Verlauf Nettovermögen</h2>{{ diagramm }}</section>
+{% set titel = 'Verlauf' %}{% if entwicklung %}{% set titel = 'Verlauf · ' ~ (entwicklung[0]|euro(vorzeichen=true)) ~ ' seit ' ~ (entwicklung[1]|datum) %}{% endif %}
+{{ diagramm_block(titel, diagramm, zeitraum) }}
 
 <section class="spalten">
   <div>

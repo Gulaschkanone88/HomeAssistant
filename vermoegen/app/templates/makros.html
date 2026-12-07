@@ -33,3 +33,13 @@
   {% if f.hilfe %}<small>{{ f.hilfe }}</small>{% endif %}
 </label>
 {% endmacro %}
+
+{% macro diagramm_block(titel, bild, aktuell) %}
+<section class="diagrammbox">
+  <div class="titelzeile">
+    <h2>{{ titel }}</h2>
+    <div class="zeitraum">{% for k, (name, _) in zeitraeume.items() %}<a href="{{ request.path.lstrip('/') or './' }}?zeitraum={{ k }}" class="{{ 'aktiv' if k == aktuell }}">{{ name }}</a>{% endfor %}</div>
+  </div>
+  {{ bild }}
+</section>
+{% endmacro %}

@@ -133,6 +133,37 @@ def _heute():
     return date.today().isoformat()
 
 
+def zeitraum() -> tuple[str, int | None]:
+    schluessel = request.args.get("zeitraum", "24")
+    if schluessel not in b.ZEITRAEUME:
+        schluessel = "24"
+    return schluessel, b.ZEITRAEUME[schluessel][1]
+
+
+def kategorie_diagramm(posten, wert_am, start_von, monate, summe_name="Summe", max_linien=7):
+    """Ein Diagramm mit je einer Linie pro Posten und der Summe, an gemeinsamen Stichtagen."""
+    starts = [start_von(x) for x in posten if start_von(x)]
+    if not starts:
+        return diagramm.linien([])
+    tage = b.stichtage(min(starts), _heute(), monate)
+    reihen, summen = [], {d: NULL for d in tage}
+    for i, x in enumerate(posten):
+        start = start_von(x)
+        punkte = []
+        for d in tage:
+            wert = wert_am(x, d) if start and d >= start else None
+            punkte.append((d, wert))
+            if wert is not None:
+                summen[d] += wert
+        if i < max_linien:
+            reihen.append(diagramm.Reihe(x["name"], punkte, klasse=f"r{i + 2}"))
+    if len(posten) > 1:
+        reihen.insert(0, diagramm.Reihe(summe_name, list(summen.items()), klasse="r1", flaeche=True))
+    elif reihen:
+        reihen[0].flaeche, reihen[0].klasse = True, "r1"
+    return diagramm.linien(reihen)
+
+
 # ---------------------------------------------------------------- Übersicht
 
 @bp.get("/")
@@ -151,10 +182,22 @@ def uebersicht():
             hinweise.extend(f"{p.name}: {w}" for w in p.warnungen)
     for wp in con().execute("SELECT name, letzter_abruf_fehler FROM wertpapier WHERE letzter_abruf_fehler <> ''"):
         hinweise.append(f"Kursabruf {wp['name']}: {wp['letzter_abruf_fehler']}")
-    punkte = b.verlauf(con(), 24)
+    schluessel, monate = zeitraum()
+    verlauf = b.verlauf_gesamt(con(), monate)
+    reihen = [
+        diagramm.Reihe("Nettovermögen", [(x.stichtag, x.netto) for x in verlauf], "r1", flaeche=True),
+        diagramm.Reihe("Konten", [(x.stichtag, x.summe_konten) for x in verlauf], "r2"),
+        diagramm.Reihe("Depots", [(x.stichtag, x.summe_depots) for x in verlauf], "r3"),
+        diagramm.Reihe("Sachwerte", [(x.stichtag, x.summe_sachwerte) for x in verlauf], "r4"),
+        diagramm.Reihe("Schulden", [(x.stichtag, x.summe_schulden) for x in verlauf], "r5", gestrichelt=True),
+    ]
+    reihen = [r for r in reihen if r.klasse == "r1" or any(w for _, w in r.punkte)]
+    entwicklung = None
+    if len(verlauf) >= 2:
+        entwicklung = verlauf[-1].netto - verlauf[0].netto, verlauf[0].stichtag
     return render_template(
-        "uebersicht.html", v=v, diagramm=diagramm.linie(punkte), hinweise=sorted(set(hinweise)),
-        kontoarten=KONTOARTEN, kategorien=SACHWERTKATEGORIEN,
+        "uebersicht.html", v=v, diagramm=diagramm.linien(reihen), hinweise=sorted(set(hinweise)),
+        kontoarten=KONTOARTEN, kategorien=SACHWERTKATEGORIEN, zeitraum=schluessel, entwicklung=entwicklung,
     )
 
 
@@ -180,7 +223,11 @@ def konten():
     for k in con().execute("SELECT * FROM konto ORDER BY aktiv DESC, name"):
         zeilen.append((k, b.konto_saldo(con(), k, _heute())))
     summe = sum((s for k, s in zeilen if s is not None and k["aktiv"]), NULL)
-    return render_template("konten.html", konten=zeilen, summe=summe, kontoarten=KONTOARTEN)
+    schluessel, monate = zeitraum()
+    aktive = [k for k, _ in zeilen if k["aktiv"]]
+    bild = kategorie_diagramm(aktive, lambda k, d: b.konto_saldo(con(), k, d), lambda k: k["anfangsdatum"], monate)
+    return render_template("konten.html", konten=zeilen, summe=summe, kontoarten=KONTOARTEN, diagramm=bild,
+                           zeitraum=schluessel)
 
 
 @bp.route("/konten/neu", methods=["GET", "POST"])
@@ -208,9 +255,11 @@ def konto(id_):
         if jahr == "alle" or u["datum"][:4] == jahr:
             liste.append((u, laufend if zaehlt else None))
     liste.reverse()
+    schluessel, monate = zeitraum()
+    bild = diagramm.linie(b.konto_verlauf(con(), k, monate), "Saldo")
     return render_template(
         "konto.html", k=k, umsaetze=liste, jahre=jahre, jahr=jahr, saldo=b.konto_saldo(con(), k, _heute()),
-        heute=_heute(), kontoarten=KONTOARTEN,
+        heute=_heute(), kontoarten=KONTOARTEN, diagramm=bild, zeitraum=schluessel,
     )
 
 
@@ -388,7 +437,18 @@ def _wertpapier_id(isin: str, name: str) -> int:
     zeile = con().execute("SELECT id FROM wertpapier WHERE isin = ?", (isin,)).fetchone()
     if zeile:
         return zeile["id"]
-    return con().execute("INSERT INTO wertpapier (name, isin) VALUES (?, ?)", (name or isin, isin)).lastrowid
+    neu = con().execute("INSERT INTO wertpapier (name, isin) VALUES (?, ?)", (name or isin, isin)).lastrowid
+    g.setdefault("neue_wertpapiere", []).append(neu)
+    return neu
+
+
+@bp.after_app_request
+def neue_wertpapiere_abrufen(antwort):
+    """Neu angelegte Wertpapiere bekommen sofort Symbol und Kurshistorie, wenn der Kursabruf an ist."""
+    if g.get("neue_wertpapiere") and current_app.config.get("KURSABRUF"):
+        for wp in g.neue_wertpapiere:
+            kurse.im_hintergrund(current_app.config["DB_PFAD"], wp)
+    return antwort
 
 
 def _import_schreiben(tabelle, ziel, saetze) -> int:
@@ -426,7 +486,11 @@ def depots():
     zeilen = [(d, b.depot_wert(con(), d["id"], _heute()))
               for d in con().execute("SELECT * FROM depot ORDER BY aktiv DESC, name")]
     summe = sum((w for d, w in zeilen if d["aktiv"]), NULL)
-    return render_template("depots.html", depots=zeilen, summe=summe)
+    schluessel, monate = zeitraum()
+    aktive = [d for d, _ in zeilen if d["aktiv"]]
+    starts = {r[0]: r[1] for r in con().execute("SELECT depot_id, MIN(datum) FROM transaktion GROUP BY depot_id")}
+    bild = kategorie_diagramm(aktive, lambda d, t: b.depot_wert(con(), d["id"], t), lambda d: starts.get(d["id"]), monate)
+    return render_template("depots.html", depots=zeilen, summe=summe, diagramm=bild, zeitraum=schluessel)
 
 
 @bp.route("/depots/neu", methods=["GET", "POST"])
@@ -455,9 +519,15 @@ def depot(id_):
     }
     summen["unrealisiert"] = summen["marktwert"] - summen["einstand"]
     wertpapiere = con().execute("SELECT isin, name FROM wertpapier ORDER BY name").fetchall()
+    schluessel, monate = zeitraum()
+    v = b.depot_verlauf(con(), id_, monate)
+    bild = diagramm.linien([
+        diagramm.Reihe("Marktwert", [(t, m) for t, m, _ in v], "r1", flaeche=True),
+        diagramm.Reihe("Einstand", [(t, e) for t, _, e in v], "r5", gestrichelt=True),
+    ])
     return render_template(
         "depot.html", d=d, positionen=positionen, transaktionen=transaktionen, summen=summen,
-        wertpapiere=wertpapiere, arten=TRANSAKTIONSARTEN, heute=_heute(),
+        wertpapiere=wertpapiere, arten=TRANSAKTIONSARTEN, heute=_heute(), diagramm=bild, zeitraum=schluessel,
     )
 
 
@@ -525,7 +595,8 @@ WERTPAPIER_FELDER = [
     {"name": "wkn", "label": "WKN", "typ": "text"},
     {"name": "art", "label": "Art", "typ": "select", "optionen": WERTPAPIERARTEN},
     {"name": "symbol", "label": "Symbol für den Kursabruf", "typ": "text",
-     "hilfe": "Yahoo-Finance-Symbol eines Handelsplatzes in EUR, z. B. EUNL.DE (Xetra). Leer = nur Kurse von Hand."},
+     "hilfe": "Yahoo-Finance-Symbol eines Handelsplatzes in EUR, z. B. EUNL.DE (Xetra). Bleibt es leer, sucht der "
+             "Kursabruf das Symbol selbst über die ISIN."},
 ]
 
 
@@ -535,9 +606,11 @@ def wertpapiere():
     for w in con().execute("SELECT * FROM wertpapier ORDER BY name"):
         kurs, kursdatum = b.letzter_kurs(con(), w["id"], _heute())
         zeilen.append((w, kurs, kursdatum))
-    from . import optionen
+    letzter = con().execute("SELECT wert FROM einstellung WHERE schluessel = 'letzter_kursabruf'").fetchone()
     return render_template("wertpapiere.html", wertpapiere=zeilen, arten=WERTPAPIERARTEN,
-                           kursabruf=optionen().get("kursabruf", False))
+                           kursabruf=current_app.config.get("KURSABRUF"),
+                           intervall=current_app.config.get("KURSABRUF_STUNDEN"),
+                           letzter=letzter[0] if letzter else None)
 
 
 @bp.route("/wertpapiere/<int:id_>", methods=["GET", "POST"])
@@ -557,8 +630,10 @@ def wertpapier(id_):
             return weiter(f"wertpapiere/{id_}")
     kurse_ = con().execute("SELECT * FROM kurs WHERE wertpapier_id = ? ORDER BY datum DESC LIMIT 60",
                            (id_,)).fetchall()
+    schluessel, monate = zeitraum()
+    bild = diagramm.linie(b.kurs_verlauf(con(), id_, monate), "Kurs", null_zeigen=False)
     return render_template("wertpapier.html", w=w, felder=formular(WERTPAPIER_FELDER, w), kurse=kurse_,
-                           heute=_heute())
+                           heute=_heute(), diagramm=bild, zeitraum=schluessel)
 
 
 @bp.post("/wertpapiere/<int:id_>/kurs")
@@ -596,6 +671,18 @@ def kurse_abrufen():
     return weiter("wertpapiere")
 
 
+@bp.post("/wertpapiere/<int:id_>/abrufen")
+def wertpapier_abrufen(id_):
+    zeile_oder_404("SELECT id FROM wertpapier WHERE id = ?", id_)
+    ok, _ = kurse.alle_abrufen(con(), nur_id=id_)
+    w = con().execute("SELECT symbol, letzter_abruf_fehler FROM wertpapier WHERE id = ?", (id_,)).fetchone()
+    if ok:
+        flash(f"Kurse über {w['symbol']} abgerufen.", "ok")
+    else:
+        flash(f"Kursabruf fehlgeschlagen: {w['letzter_abruf_fehler']}", "fehler")
+    return weiter(f"wertpapiere/{id_}")
+
+
 @bp.post("/wertpapiere/<int:id_>/loeschen")
 def wertpapier_loeschen(id_):
     zeile_oder_404("SELECT id FROM wertpapier WHERE id = ?", id_)
@@ -623,7 +710,13 @@ def sachwerte():
     zeilen = [(s, b.sachwert_wert(con(), s["id"], _heute()))
               for s in con().execute("SELECT * FROM sachwert ORDER BY aktiv DESC, name")]
     summe = sum((w for s, w in zeilen if s["aktiv"]), NULL)
-    return render_template("sachwerte.html", sachwerte=zeilen, summe=summe, kategorien=SACHWERTKATEGORIEN)
+    schluessel, monate = zeitraum()
+    starts = {r[0]: r[1] for r in con().execute("SELECT sachwert_id, MIN(datum) FROM bewertung GROUP BY sachwert_id")}
+    aktive = [x for x, _ in zeilen if x["aktiv"]]
+    bild = kategorie_diagramm(aktive, lambda x, d: b.sachwert_wert(con(), x["id"], d), lambda x: starts.get(x["id"]),
+                              monate)
+    return render_template("sachwerte.html", sachwerte=zeilen, summe=summe, kategorien=SACHWERTKATEGORIEN,
+                           diagramm=bild, zeitraum=schluessel)
 
 
 @bp.route("/sachwerte/neu", methods=["GET", "POST"])
@@ -642,8 +735,11 @@ def sachwert(id_):
     s = zeile_oder_404("SELECT * FROM sachwert WHERE id = ?", id_)
     eintraege = con().execute("SELECT * FROM bewertung WHERE sachwert_id = ? ORDER BY datum DESC, id DESC",
                               (id_,)).fetchall()
+    schluessel, monate = zeitraum()
+    bild = diagramm.linie(b.sachwert_verlauf(con(), id_, monate), "Wert")
     return render_template("verlauf.html", art="sachwert", e=s, eintraege=eintraege, heute=_heute(),
-                           wert=b.sachwert_wert(con(), id_, _heute()), kategorien=SACHWERTKATEGORIEN)
+                           wert=b.sachwert_wert(con(), id_, _heute()), kategorien=SACHWERTKATEGORIEN,
+                           diagramm=bild, zeitraum=schluessel)
 
 
 @bp.post("/sachwerte/<int:id_>/eintrag")
@@ -686,7 +782,8 @@ SCHULD_FELDER = [
     {"name": "beginn", "label": "Beginn", "typ": "date", "pflicht": True},
     {"name": "ursprungsbetrag", "label": "Ursprungsbetrag", "typ": "zahl", "pflicht": True},
     {"name": "zinssatz", "label": "Sollzins in % p. a.", "typ": "zahl"},
-    {"name": "rate", "label": "Monatliche Rate", "typ": "zahl"},
+    {"name": "rate", "label": "Monatliche Rate (Zins und Tilgung)", "typ": "zahl",
+     "hilfe": "Mit Sollzins und Rate rechnet das Add-on die Restschuld monatlich fort, bis zum nächsten Eintrag."},
     {"name": "notiz", "label": "Notiz", "typ": "textarea"},
     {"name": "aktiv", "label": "Aktiv (in der Übersicht zeigen)", "typ": "checkbox", "vorgabe": True},
 ]
@@ -697,7 +794,10 @@ def schulden():
     zeilen = [(s, b.schuld_stand(con(), s, _heute()))
               for s in con().execute("SELECT * FROM schuld ORDER BY aktiv DESC, name")]
     summe = sum((w for s, w in zeilen if s["aktiv"]), NULL)
-    return render_template("schulden.html", schulden=zeilen, summe=summe)
+    schluessel, monate = zeitraum()
+    aktive = [x for x, _ in zeilen if x["aktiv"]]
+    bild = kategorie_diagramm(aktive, lambda x, d: b.schuld_stand(con(), x, d), lambda x: x["beginn"], monate)
+    return render_template("schulden.html", schulden=zeilen, summe=summe, diagramm=bild, zeitraum=schluessel)
 
 
 @bp.route("/schulden/neu", methods=["GET", "POST"])
@@ -715,10 +815,13 @@ def schuld(id_):
     s = zeile_oder_404("SELECT * FROM schuld WHERE id = ?", id_)
     eintraege = con().execute("SELECT *, betrag AS wert FROM restschuld WHERE schuld_id = ? ORDER BY datum DESC, id DESC",
                               (id_,)).fetchall()
-    stand = b.schuld_stand(con(), s, _heute())
+    stand, berechnet_ab = b.schuld_stand(con(), s, _heute(), mit_herkunft=True)
     getilgt = zahl(s["ursprungsbetrag"]) - stand
+    schluessel, monate = zeitraum()
+    bild = diagramm.linie(b.schuld_verlauf(con(), s, monate), "Restschuld")
     return render_template("verlauf.html", art="schuld", e=s, eintraege=eintraege, heute=_heute(), wert=stand,
-                           getilgt=getilgt, zinsen_monat=_zinsen_monat(s, stand))
+                           getilgt=getilgt, zinsen_monat=_zinsen_monat(s, stand), diagramm=bild, berechnet_ab=berechnet_ab,
+                           zeitraum=schluessel)
 
 
 def _zinsen_monat(s, stand: Decimal) -> Decimal | None:

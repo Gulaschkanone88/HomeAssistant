@@ -47,11 +47,17 @@ def test_ablauf(client):
          ursprungsbetrag="12000", zinssatz="4,9", rate="250", aktiv="1")
     post(client, "/schulden/1/eintrag", datum="2025-02-01", betrag="11500")
     seite = client.get("/schulden/1").get_data(as_text=True)
-    assert "11.500,00 €" in seite and "getilgt 500,00 €" in seite
+    assert "11.500,00 €" in seite and "Berechnet aus Rate und Zins ab dem Stand vom 01.02.2025" in seite
 
+    from app import berechnung, db
+    con = db.verbinden(client.application.config["DB_PFAD"])
+    schuld = berechnung.schuld_stand(con, con.execute("SELECT * FROM schuld").fetchone(), berechnung.heute())
+    netto = berechnung.vermoegen(con).netto
+    con.close()
     seite = client.get("/").get_data(as_text=True)
-    # 800 + 1000 + 15000 - 11500
-    assert "5.300,00 €" in seite
+    assert netto == 800 + 1000 + 15000 - schuld and 0 < schuld < 11500
+    from app.geld import euro
+    assert euro(netto) in seite
     assert "<svg" in seite
 
 
@@ -88,3 +94,23 @@ def test_csv_import(client):
 def test_unbekannter_import(client):
     assert client.get("/import/../../etc").status_code == 404
     assert client.get("/import/" + "a" * 24).status_code == 302
+
+
+def test_formulare_tragen_csrf(client):
+    seite = client.get("/konten/neu").get_data(as_text=True)
+    assert f'name="csrf" value="{client.csrf}"' in seite
+
+
+def test_diagramme_und_zeitraum(client):
+    post(client, "/konten/neu", name="Giro", art="giro", anfangsdatum="2024-01-31", anfangssaldo="100", aktiv="1")
+    post(client, "/konten/neu", name="Tagesgeld", art="tagesgeld", anfangsdatum="2024-06-30", anfangssaldo="500", aktiv="1")
+    post(client, "/schulden/neu", name="Kredit", beginn="2024-01-01", ursprungsbetrag="1000", aktiv="1")
+    for pfad in ("/", "/konten", "/konten/1", "/schulden", "/schulden/1"):
+        for z in ("12", "24", "60", "alle", "quatsch"):
+            seite = client.get(f"{pfad}?zeitraum={z}", headers=INGRESS).get_data(as_text=True)
+            assert "<svg" in seite, (pfad, z)
+    seite = client.get("/konten?zeitraum=alle").get_data(as_text=True)
+    assert "Summe" in seite and "Tagesgeld" in seite and 'class="legende"' in seite
+    seite = client.get("/", headers=INGRESS).get_data(as_text=True)
+    assert 'href="?zeitraum' not in seite and 'href="./?zeitraum=60"' in seite
+    assert 'href="konten/1?zeitraum=12"' in client.get("/konten/1").get_data(as_text=True)

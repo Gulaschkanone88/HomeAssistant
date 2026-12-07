@@ -4,7 +4,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS konto (
@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS wertpapier (
     wkn TEXT NOT NULL DEFAULT '',
     art TEXT NOT NULL DEFAULT 'etf',
     symbol TEXT NOT NULL DEFAULT '',
-    letzter_abruf_fehler TEXT NOT NULL DEFAULT ''
+    letzter_abruf_fehler TEXT NOT NULL DEFAULT '',
+    letzter_abruf TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS transaktion (
     id INTEGER PRIMARY KEY,
@@ -131,9 +132,24 @@ def verbinden(pfad=None) -> sqlite3.Connection:
     return con
 
 
+MIGRATIONEN = {
+    2: ["ALTER TABLE wertpapier ADD COLUMN letzter_abruf TEXT NOT NULL DEFAULT ''"],
+}
+
+
 def einrichten(con: sqlite3.Connection) -> None:
+    neu = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'einstellung'").fetchone() is None
     con.executescript(SCHEMA)
+    if neu:
+        stand = SCHEMA_VERSION
+    else:
+        zeile = con.execute("SELECT wert FROM einstellung WHERE schluessel = 'schema'").fetchone()
+        stand = int(zeile[0]) if zeile else 1
+    for version in range(stand + 1, SCHEMA_VERSION + 1):
+        for sql in MIGRATIONEN.get(version, []):
+            con.execute(sql)
     con.execute(
-        "INSERT OR IGNORE INTO einstellung (schluessel, wert) VALUES ('schema', ?)", (str(SCHEMA_VERSION),)
+        "INSERT INTO einstellung (schluessel, wert) VALUES ('schema', ?) "
+        "ON CONFLICT (schluessel) DO UPDATE SET wert = excluded.wert", (str(SCHEMA_VERSION),)
     )
     con.commit()

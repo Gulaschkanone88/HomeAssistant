@@ -75,3 +75,35 @@ def test_vermoegen_und_verlauf(con):
 
 def test_monatsenden():
     assert b.monatsenden("2025-03-10", 3) == ["2024-12-31", "2025-01-31", "2025-02-28"]
+
+
+def test_stichtage():
+    assert b.stichtage("2025-02-10", "2025-05-15", 24) == ["2025-02-10", "2025-02-28", "2025-03-31", "2025-04-30",
+                                                          "2025-05-15"]
+    assert b.stichtage("2020-01-01", "2025-05-15", 2) == ["2025-03-31", "2025-04-30", "2025-05-15"]
+    assert b.stichtage("2025-05-01", "2025-05-15", None) == ["2025-05-01", "2025-05-15"]
+    assert b.stichtage(None, "2025-05-15", 12) == []
+
+
+def test_depot_verlauf_und_kursverlauf(con):
+    depot_mit(con, [("2025-01-10", "kauf", "10", "100", "1000", "0", "0")])
+    con.executemany("INSERT INTO kurs (wertpapier_id, datum, kurs) VALUES (1, ?, ?)",
+                    [("2025-01-31", "110"), ("2025-02-28", "90")])
+    v = b.depot_verlauf(con, 1, 12, bis="2025-03-15")
+    assert v == [("2025-01-10", 1000, 1000), ("2025-01-31", 1100, 1000), ("2025-02-28", 900, 1000),
+                 ("2025-03-15", 900, 1000)]
+    assert [d for d, _ in b.kurs_verlauf(con, 1, 1, bis="2025-03-15")] == ["2025-02-28"]
+
+
+def test_restschuld_wird_mit_rate_fortgeschrieben(con):
+    con.execute("INSERT INTO schuld (id, name, ursprungsbetrag, zinssatz, rate, beginn) "
+                "VALUES (1, 'Kredit', '12000', '6', '1060', '2025-01-15')")
+    con.commit()
+    s = con.execute("SELECT * FROM schuld").fetchone()
+    assert b.schuld_stand(con, s, "2025-02-14") == 12000
+    assert b.schuld_stand(con, s, "2025-02-15") == Decimal("11000.00")  # 12000 + 60 Zins - 1060
+    assert b.schuld_stand(con, s, "2026-06-30") == 0  # nach 12 Raten getilgt, nie negativ
+    con.execute("INSERT INTO restschuld (schuld_id, datum, betrag) VALUES (1, '2025-03-01', '10500')")
+    assert b.schuld_stand(con, s, "2025-03-31") == 10500
+    assert b.schuld_stand(con, s, "2025-04-01") == Decimal("9492.50")
+    assert b.volle_monate("2025-01-31", "2025-02-28") == 0

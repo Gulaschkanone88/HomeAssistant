@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "makros.html" import betrag, csrf_feld, loeschen %}
+{% from "makros.html" import betrag, csrf_feld, loeschen, diagramm_block with context %}
 {% block titel %}{{ d.name }} – Vermögen{% endblock %}
 {% block inhalt %}
 <div class="titelzeile">
@@ -16,6 +16,8 @@
   <div class="kachel"><span>Realisiert</span><strong>{{ betrag(summen.realisiert, true) }}</strong></div>
   <div class="kachel"><span>Dividenden netto</span><strong>{{ betrag(summen.dividenden) }}</strong></div>
 </section>
+
+{{ diagramm_block("Marktwert und Einstand", diagramm, zeitraum) }}
 
 <h2>Bestand</h2>
 <div class="breit"><table>
