@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% from "makros.html" import eingabe, csrf_feld %}
+{% block titel %}{{ titel }} – Vermögen{% endblock %}
+{% block inhalt %}
+<h1>{{ titel }}</h1>
+<form method="post" class="formular">
+  {{ csrf_feld() }}
+  {% for f in felder %}{{ eingabe(f) }}{% endfor %}
+  <div class="knoepfe"><button>Speichern</button> <a href="{{ zurueck }}">Abbrechen</a></div>
+</form>
+{% endblock %}

@@ -1,0 +1,35 @@
+{% macro csrf_feld() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+
+{% macro loeschen(ziel, frage, text='Löschen') %}
+<form method="post" action="{{ ziel }}" class="inline" data-frage="{{ frage }}">
+  {{ csrf_feld() }}<button class="klein gefahr">{{ text }}</button>
+</form>
+{% endmacro %}
+
+{% macro betrag(wert, vorzeichen=false) %}<span class="{{ 'neg' if wert < 0 else '' }}">{{ wert|euro(vorzeichen=vorzeichen) }}</span>{% endmacro %}
+
+{% macro eingabe(f) %}
+<label class="{{ 'haken' if f.typ == 'checkbox' }}">
+  {% if f.typ == 'checkbox' %}
+    <input type="checkbox" name="{{ f.name }}" value="1" {{ 'checked' if f.wert }}> {{ f.label }}
+  {% else %}
+    <span>{{ f.label }}{% if f.pflicht %} *{% endif %}</span>
+    {% if f.typ == 'select' %}
+      <select name="{{ f.name }}">
+        {% for schluessel, name in f.optionen.items() %}
+          <option value="{{ schluessel }}" {{ 'selected' if f.wert == schluessel }}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    {% elif f.typ == 'textarea' %}
+      <textarea name="{{ f.name }}" rows="3">{{ f.wert or '' }}</textarea>
+    {% elif f.typ == 'zahl' %}
+      <input name="{{ f.name }}" inputmode="decimal" value="{{ f.wert|eingabe if f.wert is not string else f.wert }}" {{ 'required' if f.pflicht }}>
+    {% elif f.typ == 'date' %}
+      <input type="date" name="{{ f.name }}" value="{{ f.wert or '' }}" {{ 'required' if f.pflicht }}>
+    {% else %}
+      <input name="{{ f.name }}" value="{{ f.wert or '' }}" {{ 'required' if f.pflicht }}>
+    {% endif %}
+  {% endif %}
+  {% if f.hilfe %}<small>{{ f.hilfe }}</small>{% endif %}
+</label>
+{% endmacro %}

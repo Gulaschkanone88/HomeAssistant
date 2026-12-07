@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "makros.html" import betrag %}
+{% block inhalt %}
+<h1>Übersicht</h1>
+<section class="kacheln">
+  <div class="kachel gross"><span>Nettovermögen</span><strong>{{ betrag(v.netto) }}</strong></div>
+  <a class="kachel" href="konten"><span>Konten</span><strong>{{ betrag(v.summe_konten) }}</strong></a>
+  <a class="kachel" href="depots"><span>Depots</span><strong>{{ betrag(v.summe_depots) }}</strong></a>
+  <a class="kachel" href="sachwerte"><span>Sachwerte</span><strong>{{ betrag(v.summe_sachwerte) }}</strong></a>
+  <a class="kachel" href="schulden"><span>Schulden</span><strong class="neg">{{ v.summe_schulden|euro }}</strong></a>
+</section>
+
+{% if hinweise %}
+<section class="hinweise"><h2>Hinweise</h2><ul>{% for h in hinweise %}<li>{{ h }}</li>{% endfor %}</ul></section>
+{% endif %}
+
+<section><h2>Verlauf Nettovermögen</h2>{{ diagramm }}</section>
+
+<section class="spalten">
+  <div>
+    <h2>Vermögen</h2>
+    <table>
+      {% for k, w in v.konten %}<tr><td><a href="konten/{{ k.id }}">{{ k.name }}</a></td><td class="leise">{{ kontoarten.get(k.art, k.art) }}</td><td class="zahl">{{ betrag(w) }}</td></tr>{% endfor %}
+      {% for d, w in v.depots %}<tr><td><a href="depots/{{ d.id }}">{{ d.name }}</a></td><td class="leise">Depot</td><td class="zahl">{{ betrag(w) }}</td></tr>{% endfor %}
+      {% for s, w in v.sachwerte %}<tr><td><a href="sachwerte/{{ s.id }}">{{ s.name }}</a></td><td class="leise">{{ kategorien.get(s.kategorie, s.kategorie) }}</td><td class="zahl">{{ betrag(w) }}</td></tr>{% endfor %}
+      <tr class="summe"><td colspan="2">Summe</td><td class="zahl">{{ betrag(v.brutto) }}</td></tr>
+    </table>
+  </div>
+  <div>
+    <h2>Schulden</h2>
+    <table>
+      {% for s, w in v.schulden %}<tr><td><a href="schulden/{{ s.id }}">{{ s.name }}</a></td><td class="leise">{{ s.glaeubiger }}</td><td class="zahl neg">{{ w|euro }}</td></tr>{% else %}<tr><td class="leise">Keine Schulden erfasst.</td></tr>{% endfor %}
+      <tr class="summe"><td colspan="2">Summe</td><td class="zahl neg">{{ v.summe_schulden|euro }}</td></tr>
+    </table>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block titel %}Schulden – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile"><h1>Schulden</h1><a class="knopf" href="schulden/neu">Neue Schuld</a></div>
+<table>
+  <thead><tr><th>Bezeichnung</th><th>Gläubiger</th><th class="zahl">Zins</th><th class="zahl">Rate</th><th class="zahl">Restschuld</th></tr></thead>
+  {% for s, stand in schulden %}
+  <tr class="{{ 'inaktiv' if not s.aktiv }}"><td><a href="schulden/{{ s.id }}">{{ s.name }}</a></td><td>{{ s.glaeubiger }}</td>
+    <td class="zahl">{{ s.zinssatz|eingabe ~ ' %' if s.zinssatz }}</td><td class="zahl">{{ s.rate|euro if s.rate }}</td><td class="zahl neg">{{ stand|euro }}</td></tr>
+  {% else %}<tr><td colspan="5" class="leise">Keine Schulden erfasst.</td></tr>{% endfor %}
+  <tr class="summe"><td colspan="4">Summe aktiver Schulden</td><td class="zahl neg">{{ summe|euro }}</td></tr>
+</table>
+{% endblock %}

@@ -1,0 +1,22 @@
+name: Vermögen
+version: "0.1.0"
+slug: vermoegen
+description: Private Vermögensverwaltung mit Konten, Depots, Sachwerten und Schulden
+url: https://github.com/Gulaschkanone88/HomeAssistant/tree/main/vermoegen
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:cash-multiple
+panel_title: Vermögen
+backup: hot
+options:
+  kursabruf: false
+  kursabruf_uhrzeit: "22:15"
+schema:
+  kursabruf: bool
+  kursabruf_uhrzeit: match(^([01][0-9]|2[0-3]):[0-5][0-9]$)

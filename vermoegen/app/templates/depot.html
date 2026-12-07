@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "makros.html" import betrag, csrf_feld, loeschen %}
+{% block titel %}{{ d.name }} – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile">
+  <h1>{{ d.name }}</h1>
+  <div><a class="knopf zweit" href="depots/{{ d.id }}/bearbeiten">Bearbeiten</a>
+  {{ loeschen('depots/' ~ d.id ~ '/loeschen', 'Depot „' ~ d.name ~ '“ mit allen Transaktionen löschen?', 'Depot löschen') }}</div>
+</div>
+{% if d.institut %}<p class="leise">{{ d.institut }}</p>{% endif %}
+
+<section class="kacheln">
+  <div class="kachel gross"><span>Marktwert</span><strong>{{ betrag(summen.marktwert) }}</strong></div>
+  <div class="kachel"><span>Einstand</span><strong>{{ summen.einstand|euro }}</strong></div>
+  <div class="kachel"><span>Unrealisiert</span><strong>{{ betrag(summen.unrealisiert, true) }}</strong></div>
+  <div class="kachel"><span>Realisiert</span><strong>{{ betrag(summen.realisiert, true) }}</strong></div>
+  <div class="kachel"><span>Dividenden netto</span><strong>{{ betrag(summen.dividenden) }}</strong></div>
+</section>
+
+<h2>Bestand</h2>
+<div class="breit"><table>
+  <thead><tr><th>Wertpapier</th><th class="zahl">Stück</th><th class="zahl">Einstand</th><th class="zahl">Kurs</th><th class="zahl">Marktwert</th><th class="zahl">Gewinn</th><th class="zahl">Dividenden</th></tr></thead>
+  {% for p in positionen if p.offen %}
+  <tr>
+    <td><a href="wertpapiere/{{ p.wertpapier_id }}">{{ p.name }}</a><br><small>{{ p.isin }}</small></td>
+    <td class="zahl">{{ p.stueck|stueck }}</td>
+    <td class="zahl">{{ p.einstand|euro }}</td>
+    <td class="zahl">{% if p.kurs is not none %}{{ p.kurs|euro }}<br><small>{{ 'aus Transaktion' if p.kurs_aus_transaktion else p.kursdatum|datum }}</small>{% else %}–{% endif %}</td>
+    <td class="zahl">{{ p.marktwert|euro }}</td>
+    <td class="zahl">{{ betrag(p.unrealisiert, true) }}<br><small>{{ p.unrealisiert_prozent|prozent }}</small></td>
+    <td class="zahl">{{ p.dividenden|euro }}</td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="leise">Kein Bestand.</td></tr>{% endfor %}
+</table></div>
+{% set geschlossen = positionen|rejectattr('offen')|list %}
+{% if geschlossen %}
+<details><summary>Verkaufte Positionen ({{ geschlossen|length }})</summary>
+<table>
+  <thead><tr><th>Wertpapier</th><th class="zahl">Realisiert</th><th class="zahl">Dividenden</th></tr></thead>
+  {% for p in geschlossen %}<tr><td>{{ p.name }}</td><td class="zahl">{{ betrag(p.realisiert, true) }}</td><td class="zahl">{{ p.dividenden|euro }}</td></tr>{% endfor %}
+</table></details>
+{% endif %}
+
+<section class="spalten">
+  <form method="post" action="depots/{{ d.id }}/transaktion" class="karte">
+    <h2>Transaktion eintragen</h2>{{ csrf_feld() }}
+    <div class="raster">
+    <label><span>Datum</span><input type="date" name="datum" value="{{ heute }}" required></label>
+    <label><span>Art</span><select name="art">{% for k, n in arten.items() %}<option value="{{ k }}">{{ n }}</option>{% endfor %}</select></label>
+    <label><span>ISIN</span><input name="isin" list="isins" required maxlength="12" autocomplete="off"></label>
+    <label><span>Name (bei neuer ISIN)</span><input name="name"></label>
+    <label><span>Stück</span><input name="stueck" inputmode="decimal"></label>
+    <label><span>Kurs je Stück</span><input name="kurs" inputmode="decimal"></label>
+    <label><span>oder Kurswert / Ausschüttung brutto</span><input name="betrag" inputmode="decimal"></label>
+    <label><span>Gebühren</span><input name="gebuehren" inputmode="decimal"></label>
+    <label><span>Steuern</span><input name="steuern" inputmode="decimal"></label>
+    <label><span>Notiz</span><input name="notiz"></label>
+    </div>
+    <datalist id="isins">{% for w in wertpapiere %}<option value="{{ w.isin }}">{{ w.name }}</option>{% endfor %}</datalist>
+    <button>Eintragen</button>
+  </form>
+  <form method="post" action="depots/{{ d.id }}/import" enctype="multipart/form-data" class="karte">
+    <h2>CSV-Import</h2>{{ csrf_feld() }}
+    <p class="leise">Transaktionsexport des Brokers als CSV. Spalten werden im nächsten Schritt zugeordnet.</p>
+    <input type="file" name="datei" accept=".csv,.txt,text/csv" required>
+    <button>Hochladen</button>
+  </form>
+</section>
+
+<h2>Transaktionen</h2>
+<div class="breit"><table>
+  <thead><tr><th>Datum</th><th>Art</th><th>Wertpapier</th><th class="zahl">Stück</th><th class="zahl">Kurs</th><th class="zahl">Betrag</th><th class="zahl">Gebühren</th><th class="zahl">Steuern</th><th></th></tr></thead>
+  {% for t in transaktionen %}
+  <tr><td>{{ t.datum|datum }}</td><td>{{ arten.get(t.art, t.art) }}</td><td>{{ t.name }}</td>
+    <td class="zahl">{{ t.stueck|stueck if t.art != 'dividende' }}</td><td class="zahl">{{ t.kurs|euro if t.art != 'dividende' }}</td>
+    <td class="zahl">{{ t.betrag|euro }}</td><td class="zahl">{{ t.gebuehren|euro }}</td><td class="zahl">{{ t.steuern|euro }}</td>
+    <td>{{ loeschen('transaktion/' ~ t.id ~ '/loeschen', 'Transaktion löschen?', '×') }}</td></tr>
+  {% else %}<tr><td colspan="9" class="leise">Noch keine Transaktionen.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

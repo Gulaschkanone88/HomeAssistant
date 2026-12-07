@@ -1,0 +1,30 @@
+name: vermoegen
+
+on:
+  pull_request:
+    paths: ["vermoegen/**", ".github/workflows/vermoegen.yml"]
+  push:
+    branches: [main]
+    paths: ["vermoegen/**", ".github/workflows/vermoegen.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vermoegen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q tests
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t vermoegen:test vermoegen

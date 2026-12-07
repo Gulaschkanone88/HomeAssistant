@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "makros.html" import betrag %}
+{% block titel %}Sachwerte – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile"><h1>Sachwerte</h1><a class="knopf" href="sachwerte/neu">Neuer Sachwert</a></div>
+<table>
+  <thead><tr><th>Bezeichnung</th><th>Kategorie</th><th class="zahl">Wert</th></tr></thead>
+  {% for s, wert in sachwerte %}
+  <tr class="{{ 'inaktiv' if not s.aktiv }}"><td><a href="sachwerte/{{ s.id }}">{{ s.name }}</a></td><td>{{ kategorien.get(s.kategorie, s.kategorie) }}</td><td class="zahl">{{ betrag(wert) }}</td></tr>
+  {% else %}<tr><td colspan="3" class="leise">Noch keine Sachwerte angelegt.</td></tr>{% endfor %}
+  <tr class="summe"><td colspan="2">Summe aktiver Sachwerte</td><td class="zahl">{{ betrag(summe) }}</td></tr>
+</table>
+{% endblock %}

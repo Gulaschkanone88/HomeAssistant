@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "makros.html" import betrag, csrf_feld, loeschen %}
+{% block titel %}{{ e.name }} – Vermögen{% endblock %}
+{% block inhalt %}
+{% set pfad = 'sachwerte' if art == 'sachwert' else 'schulden' %}
+<div class="titelzeile">
+  <h1>{{ e.name }}</h1>
+  <div><a class="knopf zweit" href="{{ pfad }}/{{ e.id }}/bearbeiten">Bearbeiten</a>
+  {{ loeschen(pfad ~ '/' ~ e.id ~ '/loeschen', '„' ~ e.name ~ '“ mit allen Einträgen löschen?', 'Löschen') }}</div>
+</div>
+{% if art == 'sachwert' %}
+  <p class="leise">{{ kategorien.get(e.kategorie, e.kategorie) }}{% if not e.aktiv %} · inaktiv{% endif %}</p>
+  <p class="saldo">Aktueller Wert: {{ betrag(wert) }}</p>
+{% else %}
+  <p class="leise">{{ e.glaeubiger }} · seit {{ e.beginn|datum }} · Ursprungsbetrag {{ e.ursprungsbetrag|euro }}
+  {% if e.zinssatz %} · {{ e.zinssatz|eingabe }} % Sollzins{% endif %}{% if e.rate %} · Rate {{ e.rate|euro }}{% endif %}{% if not e.aktiv %} · inaktiv{% endif %}</p>
+  <p class="saldo">Restschuld: <span class="neg">{{ wert|euro }}</span> · getilgt {{ getilgt|euro }}
+  {% if zinsen_monat is not none %} · Zinsen im Monat etwa {{ zinsen_monat|euro }}{% endif %}</p>
+{% endif %}
+{% if e.notiz %}<p>{{ e.notiz }}</p>{% endif %}
+
+<section class="spalten">
+  <form method="post" action="{{ pfad }}/{{ e.id }}/eintrag" class="karte">
+    <h2>{{ 'Bewertung eintragen' if art == 'sachwert' else 'Restschuld eintragen' }}</h2>{{ csrf_feld() }}
+    <label><span>Stand am</span><input type="date" name="datum" value="{{ heute }}" required></label>
+    <label><span>{{ 'Wert' if art == 'sachwert' else 'Restschuld laut Kontoauszug' }}</span><input name="betrag" inputmode="decimal" required></label>
+    <label><span>Notiz</span><input name="notiz" placeholder="{{ 'z. B. Gutachten, Bodenrichtwert, Schwacke' if art == 'sachwert' else 'z. B. Jahreskontoauszug' }}"></label>
+    <button>Eintragen</button>
+  </form>
+  <div>
+    <h2>Verlauf</h2>
+    <table>
+      {% for x in eintraege %}<tr><td>{{ x.datum|datum }}</td><td class="zahl">{{ x.wert|euro }}</td><td class="leise">{{ x.notiz }}</td>
+        <td>{{ loeschen(('bewertung/' if art == 'sachwert' else 'restschuld/') ~ x.id ~ '/loeschen', 'Eintrag löschen?', '×') }}</td></tr>
+      {% else %}<tr><td class="leise">{{ 'Noch keine Bewertung.' if art == 'sachwert' else 'Noch keine Einträge, es gilt der Ursprungsbetrag.' }}</td></tr>{% endfor %}
+    </table>
+  </div>
+</section>
+{% endblock %}

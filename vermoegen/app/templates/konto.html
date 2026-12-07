@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "makros.html" import betrag, csrf_feld, loeschen %}
+{% block titel %}{{ k.name }} – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile">
+  <h1>{{ k.name }}</h1>
+  <div><a class="knopf zweit" href="konten/{{ k.id }}/bearbeiten">Bearbeiten</a>
+  {{ loeschen('konten/' ~ k.id ~ '/loeschen', 'Konto „' ~ k.name ~ '“ mit allen Umsätzen löschen?', 'Konto löschen') }}</div>
+</div>
+<p class="leise">{{ kontoarten.get(k.art, k.art) }}{% if k.institut %} · {{ k.institut }}{% endif %}{% if k.iban %} · {{ k.iban }}{% endif %}
+ · Anfangssaldo {{ k.anfangssaldo|euro }} am {{ k.anfangsdatum|datum }}{% if not k.aktiv %} · inaktiv{% endif %}</p>
+<p class="saldo">Saldo heute: {% if saldo is none %}–{% else %}{{ betrag(saldo) }}{% endif %}</p>
+
+<section class="spalten">
+  <form method="post" action="konten/{{ k.id }}/umsatz" class="karte">
+    <h2>Umsatz eintragen</h2>{{ csrf_feld() }}
+    <label><span>Datum</span><input type="date" name="datum" value="{{ heute }}" required></label>
+    <label><span>Betrag (Ausgang negativ)</span><input name="betrag" inputmode="decimal" required placeholder="-49,99"></label>
+    <label><span>Verwendungszweck</span><input name="text"></label>
+    <label><span>Empfänger / Auftraggeber</span><input name="gegenpartei"></label>
+    <button>Eintragen</button>
+  </form>
+  <div>
+    <form method="post" action="konten/{{ k.id }}/saldo" class="karte">
+      <h2>Saldo abgleichen</h2>{{ csrf_feld() }}
+      <p class="leise">Tatsächlichen Kontostand eintragen; die Differenz wird als Korrekturbuchung erfasst.</p>
+      <label><span>Stand am</span><input type="date" name="datum" value="{{ heute }}" required></label>
+      <label><span>Kontostand laut Bank</span><input name="saldo" inputmode="decimal" required></label>
+      <button>Abgleichen</button>
+    </form>
+    <form method="post" action="konten/{{ k.id }}/import" enctype="multipart/form-data" class="karte">
+      <h2>CSV-Import</h2>{{ csrf_feld() }}
+      <p class="leise">Umsatzexport der Bank als CSV. Bereits importierte Umsätze werden erkannt und übersprungen.</p>
+      <input type="file" name="datei" accept=".csv,.txt,text/csv" required>
+      <button>Hochladen</button>
+    </form>
+  </div>
+</section>
+
+<h2>Umsätze</h2>
+<form method="get" class="filter">
+  <select name="jahr" data-sofort>
+    {% for j in jahre %}<option {{ 'selected' if j == jahr }}>{{ j }}</option>{% endfor %}
+    <option value="alle" {{ 'selected' if jahr == 'alle' }}>alle</option>
+  </select>
+  <noscript><button>Zeigen</button></noscript>
+</form>
+<table>
+  <thead><tr><th>Datum</th><th>Empfänger / Auftraggeber</th><th>Verwendungszweck</th><th class="zahl">Betrag</th><th class="zahl">Saldo</th><th></th></tr></thead>
+  {% for u, laufend in umsaetze %}
+  <tr class="{{ 'inaktiv' if laufend is none }}">
+    <td>{{ u.datum|datum }}</td><td>{{ u.gegenpartei }}</td><td class="text">{{ u.text }}</td>
+    <td class="zahl">{{ betrag(u.betrag|dez, true) }}</td>
+    <td class="zahl">{% if laufend is none %}<span class="leise" title="liegt vor dem Anfangssaldo">–</span>{% else %}{{ laufend|euro }}{% endif %}</td>
+    <td>{{ loeschen('umsatz/' ~ u.id ~ '/loeschen', 'Umsatz löschen?', '×') }}</td>
+  </tr>
+  {% else %}<tr><td colspan="6" class="leise">Keine Umsätze in diesem Zeitraum.</td></tr>{% endfor %}
+</table>
+{% endblock %}
