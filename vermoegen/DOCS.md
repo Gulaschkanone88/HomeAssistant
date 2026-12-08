@@ -153,10 +153,10 @@ in Home Assistant sagt, wenn sie neu ist oder aktualisiert wurde. Einrichten:
 3. In der Integration „Model Context Protocol Server“ (oder beim Sprachassistenten) unter „Steuerung von Home
    Assistant“ zusätzlich die API „Vermögen“ einschalten.
 
-Die 18 Werkzeuge lesen Übersicht mit Bilanz, Konten mit Umsätzen, Depots, Wertpapiere, Sachwerte und Darlehen,
+Die 20 Werkzeuge lesen Übersicht mit Bilanz, Konten mit Umsätzen, Depots, Wertpapiere, Sachwerte und Darlehen,
 Tilgungspläne, Verläufe, die regelmäßigen Posten, Verträge und Freistellungsaufträge und tragen Umsätze,
 Saldenabgleiche, Transaktionen, Kurse, Bewertungen, Darlehensereignisse (Saldoabgleich, Auszahlung, Sondertilgung,
-neuer Zinssatz, neue Rate), regelmäßige Posten und Verträge ein. Bei regelmäßigen Posten lassen sich außerdem Betrag, Ende und Aktiv ändern. Alles andere
+neuer Zinssatz, neue Rate), regelmäßige Posten und Verträge ein und legen Darlehen und Freistellungsaufträge an. Bei regelmäßigen Posten lassen sich außerdem Betrag, Ende und Aktiv ändern. Alles andere
 Ändern und jedes Löschen geht nur in der Oberfläche.
 
 Jeder Aufruf gilt für den Home-Assistant-Benutzer, dem das Gespräch gehört: beim MCP-Server der Benutzer, dessen

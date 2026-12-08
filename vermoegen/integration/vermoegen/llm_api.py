@@ -254,6 +254,56 @@ class RestschuldEintragen(_Werkzeug):
     })
 
 
+class DarlehenAnlegen(_Werkzeug):
+    pfad = "darlehen"
+    schreibend = True
+    name = "vermoegen_darlehen_anlegen"
+    description = (
+        "Legt ein Darlehen oder eine Schuld an. Danach Teilauszahlungen, Saldoabgleiche, Zins- und Ratenänderungen "
+        "mit vermoegen_restschuld_eintragen ergänzen. Alle Angaben vorher mit dem Nutzer klären."
+    )
+    parameters = vol.Schema({
+        vol.Required("name", description="Bezeichnung, z. B. Baufinanzierung"): str,
+        vol.Optional("art", description="Vorgabe sonstiges"): vol.In(
+            ["immobilie", "ratenkredit", "privat", "dispo", "sonstiges"]),
+        vol.Optional("glaeubiger"): str,
+        vol.Optional("vertragsnr"): str,
+        vol.Required("beginn", description=_DATUM + " des Vertrags bzw. der ersten Auszahlung"): str,
+        vol.Required("betrag", description="Darlehensbetrag in EUR"): _BETRAG,
+        vol.Optional("zinssatz", description="Sollzins in Prozent p. a."): _BETRAG,
+        vol.Optional("rate", description="Monatliche Rate in EUR (Zins und Tilgung)"): _BETRAG,
+        vol.Optional("erste_rate", description=_DATUM + " der ersten vollen Rate; leer = ein Monat nach Beginn"): str,
+        vol.Optional("zinsmethode", description="Vorgabe 30/360"): vol.In(["30/360", "act/360", "act/365"]),
+        vol.Optional("zins_fest_bis", description=_DATUM + " Ende der Zinsbindung"): str,
+        vol.Optional("sachwert", description="Name des finanzierten Sachwerts"): str,
+        vol.Optional("sicherheit", description="z. B. Grundschuld Abt. III Nr. 1"): str,
+        vol.Optional("sicherheit_betrag"): _BETRAG,
+        vol.Optional("in_regelmaessig", description="Rate unter Regelmäßig zählen (Vorgabe true)"): bool,
+        vol.Optional("notiz"): str,
+        _TROTZDEM: bool,
+    })
+
+
+class FreistellungAnlegen(_Werkzeug):
+    pfad = "freistellung"
+    schreibend = True
+    name = "vermoegen_freistellung_anlegen"
+    description = (
+        "Legt einen Freistellungsauftrag an. Die Antwort sagt, ob die Summe der gültigen Aufträge der Person den "
+        "Sparer-Pauschbetrag übersteigt."
+    )
+    parameters = vol.Schema({
+        vol.Required("inhaber", description="Name des Auftraggebers"): str,
+        vol.Required("bank"): str,
+        vol.Required("betrag", description="Betrag in EUR"): _BETRAG,
+        vol.Optional("gueltig_ab", description=_DATUM + "; leer = heute"): str,
+        vol.Optional("gueltig_bis", description=_DATUM + "; leer = unbefristet"): str,
+        vol.Optional("gemeinsam", description="true bei gemeinsamem Auftrag von Ehe- oder Lebenspartnern"): bool,
+        vol.Optional("notiz"): str,
+        _TROTZDEM: bool,
+    })
+
+
 class Tilgungsplan(_Werkzeug):
     pfad = "tilgungsplan"
     name = "vermoegen_tilgungsplan"
@@ -406,7 +456,7 @@ class VermoegenLLMAPI(llm.API):
             tools=[
                 Uebersicht(c), Konto(c), Depot(c), Wertpapiere(c), Posten(c), Verlauf(c),
                 UmsatzEintragen(c), SaldoAbgleichen(c), TransaktionEintragen(c), KursEintragen(c),
-                BewertungEintragen(c), RestschuldEintragen(c), Tilgungsplan(c),
-                Regelmaessig(c), RegelmaessigAnlegen(c), RegelmaessigAendern(c), Vertraege(c), VertragAnlegen(c),
+                BewertungEintragen(c), DarlehenAnlegen(c), RestschuldEintragen(c), Tilgungsplan(c),
+                Regelmaessig(c), RegelmaessigAnlegen(c), RegelmaessigAendern(c), Vertraege(c), VertragAnlegen(c), FreistellungAnlegen(c),
             ],
         )

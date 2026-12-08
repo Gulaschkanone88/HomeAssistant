@@ -17,7 +17,8 @@ from flask import Blueprint, abort, current_app, g, jsonify, request
 
 from . import BENUTZER_ID, __version__, berechnung as b, darlehen, dienste, regelmaessig
 from .geld import Eingabefehler, datum, text_aus, zahl
-from .views import (KONTOARTEN, PAUSCHBETRAG, SACHWERTKATEGORIEN, TRANSAKTIONSARTEN, VERTRAGSKATEGORIEN,
+from .views import (KONTOARTEN, PAUSCHBETRAG, SACHWERTKATEGORIEN, SCHULDKATEGORIEN, TRANSAKTIONSARTEN,
+                    VERTRAGSKATEGORIEN,
                     WERTPAPIERARTEN, bilanz, con, kapitalertraege, vertrag_status)
 
 api = Blueprint("schnittstelle", __name__, url_prefix="/api/v1")
@@ -515,3 +516,105 @@ def vertrag_anlegen():
                         [werte[x] for x in spalten])
     con().commit()
     return jsonify(gespeichert=True, id=cur.lastrowid, name=name), 201
+
+
+# ---------------------------------------------------------------- Darlehen und Freistellungsaufträge anlegen
+
+def _text_feld(daten, name, laenge=300) -> str:
+    return str(daten.get(name) or "").strip()[:laenge]
+
+
+def _datum_feld(daten, name) -> str:
+    return datum(daten[name]) if daten.get(name) else ""
+
+
+def _betrag_feld(daten, name, *, pflicht=False) -> str:
+    if daten.get(name) in (None, ""):
+        if pflicht:
+            raise Eingabefehler(f"{name} fehlt.")
+        return ""
+    return text_aus(abs(zahl(daten[name])))
+
+
+@api.post("/darlehen")
+def darlehen_anlegen():
+    daten = _daten()
+    name = _text_feld(daten, "name", 200)
+    if not name:
+        raise Eingabefehler("Bezeichnung fehlt.")
+    kategorie = _text_feld(daten, "art") or "sonstiges"
+    if kategorie not in SCHULDKATEGORIEN:
+        raise Eingabefehler("Art muss eine von " + ", ".join(SCHULDKATEGORIEN) + " sein.")
+    methode = _text_feld(daten, "zinsmethode") or "30/360"
+    if methode not in darlehen.ZINSMETHODEN:
+        raise Eingabefehler("Zinsmethode muss eine von " + ", ".join(darlehen.ZINSMETHODEN) + " sein.")
+    if not daten.get("beginn"):
+        raise Eingabefehler("beginn fehlt.")
+    werte = {
+        "benutzer": g.benutzer, "name": name, "kategorie": kategorie, "glaeubiger": _text_feld(daten, "glaeubiger"),
+        "vertragsnr": _text_feld(daten, "vertragsnr"), "beginn": datum(daten["beginn"]),
+        "ursprungsbetrag": _betrag_feld(daten, "betrag", pflicht=True), "zinssatz": _betrag_feld(daten, "zinssatz"),
+        "rate": _betrag_feld(daten, "rate"), "erste_rate": _datum_feld(daten, "erste_rate"),
+        "zinsmethode": methode, "zins_fest_bis": _datum_feld(daten, "zins_fest_bis"),
+        "sicherheit": _text_feld(daten, "sicherheit"), "sicherheit_betrag": _betrag_feld(daten, "sicherheit_betrag"),
+        "in_regelmaessig": 0 if daten.get("in_regelmaessig") is False else 1,
+        "notiz": _text_feld(daten, "notiz", 2000), "aktiv": 1,
+    }
+    if zahl(werte["ursprungsbetrag"]) == 0:
+        raise Eingabefehler("Der Darlehensbetrag darf nicht null sein.")
+    if werte["zinssatz"] and zahl(werte["zinssatz"]) > 30:
+        raise Eingabefehler("Sollzins bitte in Prozent angeben, z. B. 2,38.")
+    if werte["erste_rate"] and werte["erste_rate"] < werte["beginn"]:
+        raise Eingabefehler("Die erste Rate liegt vor dem Beginn.")
+    werte["sachwert_id"] = (dienste.finden(con(), "sachwert", daten["sachwert"], "Sachwert", benutzer=g.benutzer)["id"]
+                            if daten.get("sachwert") else None)
+    doppelt = con().execute("SELECT id FROM schuld WHERE benutzer = ? AND lower(name) = lower(?)",
+                            (g.benutzer, name)).fetchone()
+    if doppelt and not _ja(daten.get("trotzdem")):
+        raise Eingabefehler(f"Ein Darlehen „{name}“ gibt es schon (Nr. {doppelt['id']}); mit trotzdem=true ein "
+                            "zweites anlegen.")
+    spalten = list(werte)
+    cur = con().execute(f"INSERT INTO schuld ({', '.join(spalten)}) VALUES ({', '.join('?' * len(spalten))})",
+                        [werte[x] for x in spalten])
+    con().commit()
+    s = con().execute("SELECT * FROM schuld WHERE id = ?", (cur.lastrowid,)).fetchone()
+    stand, ab = b.schuld_stand(con(), s, b.heute(), mit_herkunft=True)
+    return jsonify(gespeichert=True, schuld=_schuld_daten(s, stand, ab),
+                   hinweis="Teilauszahlungen, Saldoabgleiche, Zins- und Ratenänderungen mit "
+                           "vermoegen_restschuld_eintragen ergänzen; ohne Auszahlung gilt der Betrag am Beginn "
+                           "als ausgezahlt."), 201
+
+
+@api.post("/freistellung")
+def freistellung_anlegen():
+    daten = _daten()
+    inhaber, institut = _text_feld(daten, "inhaber", 200), _text_feld(daten, "bank", 200)
+    if not inhaber or not institut:
+        raise Eingabefehler("inhaber und bank angeben.")
+    gemeinsam = 1 if _ja(daten.get("gemeinsam")) else 0
+    werte = {"benutzer": g.benutzer, "inhaber": inhaber, "institut": institut,
+             "betrag": _betrag_feld(daten, "betrag", pflicht=True),
+             "gueltig_ab": datum(daten.get("gueltig_ab") or b.heute()),
+             "gueltig_bis": _datum_feld(daten, "gueltig_bis"), "gemeinsam": gemeinsam,
+             "notiz": _text_feld(daten, "notiz", 1000)}
+    if werte["gueltig_bis"] and werte["gueltig_bis"] < werte["gueltig_ab"]:
+        raise Eingabefehler("gueltig_bis liegt vor gueltig_ab.")
+    doppelt = con().execute(
+        "SELECT id FROM freistellung WHERE benutzer = ? AND lower(inhaber) = lower(?) AND lower(institut) = lower(?) "
+        "AND (gueltig_bis = '' OR gueltig_bis >= ?)", (g.benutzer, inhaber, institut, werte["gueltig_ab"])).fetchone()
+    if doppelt and not _ja(daten.get("trotzdem")):
+        raise Eingabefehler(f"Für {inhaber} bei {institut} gibt es schon einen gültigen Auftrag (Nr. {doppelt['id']}); "
+                            "den alten in der Oberfläche beenden oder mit trotzdem=true zusätzlich anlegen.")
+    spalten = list(werte)
+    cur = con().execute(f"INSERT INTO freistellung ({', '.join(spalten)}) VALUES ({', '.join('?' * len(spalten))})",
+                        [werte[x] for x in spalten])
+    con().commit()
+    heute = b.heute()
+    summe = sum((zahl(r["betrag"]) for r in con().execute(
+        "SELECT betrag FROM freistellung WHERE benutzer = ? AND lower(inhaber) = lower(?) AND gueltig_ab <= ? "
+        "AND (gueltig_bis = '' OR gueltig_bis >= ?)", (g.benutzer, inhaber, heute, heute))), Decimal(0))
+    hoechst = PAUSCHBETRAG["gemeinsam" if gemeinsam else "einzeln"]
+    return jsonify(gespeichert=True, id=cur.lastrowid, summe_heute_gueltig=zahl_aus(summe),
+                   sparer_pauschbetrag=zahl_aus(hoechst),
+                   warnung=(f"Summe {zahl_aus(summe)} € übersteigt den Pauschbetrag von {zahl_aus(hoechst)} €."
+                            if summe > hoechst else None)), 201
