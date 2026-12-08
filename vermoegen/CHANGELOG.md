@@ -3,6 +3,12 @@
 Versionen nach dem Schema Jahr.Kalenderwoche.Laufnummer (ISO-Kalenderwoche, Laufnummer ab 0 je Woche), z. B.
 2026.50.0 für die erste Fassung in KW 50/2026. Bis 0.2.0 wurde semantisch gezählt.
 
+## 2026.50.3
+
+Zwei neue Werkzeuge für Assist und MCP: `vermoegen_darlehen_anlegen` (Darlehen mit allen Stammdaten) und
+`vermoegen_freistellung_anlegen` (mit Warnung, wenn der Sparer-Pauschbetrag überschritten wird). Damit lässt sich
+ein Darlehen samt Ereignissen vollständig über den Assistenten erfassen.
+
 ## 2026.50.2
 
 Behoben: Ohne genug Werte für ein Verlaufsdiagramm stand der Hinweis als HTML-Text (`<p class="leise">…`) auf der

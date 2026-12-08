@@ -73,3 +73,34 @@ def test_vertraege_ueber_api(api):
     assert v["vertraege"][0]["jahresbeitrag"] == 1140 and v["sparer_pauschbetrag"]["einzeln"] == 1000
     status, r = api("get", "regelmaessig")
     assert any(p["automatisch"] and p["name"].startswith("Strom") for p in r["posten"])
+
+
+def test_darlehen_und_freistellung_ueber_api_anlegen(api, anderer):
+    from test_darlehen import E
+    status, a = api("post", "darlehen", json={
+        "name": "Baufinanzierung", "art": "immobilie", "glaeubiger": "Allianz", "vertragsnr": "976290909",
+        "beginn": "2019-01-09", "betrag": 340000, "zinssatz": "2,38", "rate": "1105,31", "erste_rate": "2019-12-01",
+        "zinsmethode": "30/360", "zins_fest_bis": "2038-10-31"})
+    assert status == 201 and a["schuld"]["darlehensbetrag"] == 340000 and a["schuld"]["art"] == "immobilie"
+    status, a = api("post", "darlehen", json={"name": "baufinanzierung", "beginn": "2020-01-01", "betrag": 1})
+    assert status == 400 and "trotzdem" in a["fehler"]
+    for daten in ({"name": "X", "beginn": "2020-01-01"}, {"name": "X", "beginn": "2020-01-01", "betrag": 1, "art": "q"},
+                  {"name": "X", "betrag": 1}, {"name": "X", "beginn": "2020-01-01", "betrag": 1, "zinssatz": 238}):
+        assert api("post", "darlehen", json=daten)[0] == 400, daten
+    for tag, art, betrag in E:
+        assert api("post", "restschuld", json={"schuld": "Baufinanzierung", "datum": tag, "art": art,
+                                               "restschuld": betrag})[0] == 201
+    status, plan = api("get", "tilgungsplan?name=Baufinanzierung")
+    assert plan["voraussichtlich_getilgt"] == "2052-11-01"
+
+    status, f = api("post", "freistellung", json={"inhaber": "Frank", "bank": "ING-DiBa", "betrag": 1000,
+                                                  "gueltig_ab": "2015-01-01"})
+    assert status == 201 and f["summe_heute_gueltig"] == 1000 and f["warnung"] is None
+    status, f = api("post", "freistellung", json={"inhaber": "Frank", "bank": "ING-DiBa", "betrag": 100})
+    assert status == 400 and "trotzdem" in f["fehler"]
+    status, f = api("post", "freistellung", json={"inhaber": "Frank", "bank": "BIW", "betrag": 50})
+    assert status == 201 and "übersteigt" in f["warnung"]
+    status, v = api("get", "vertraege")
+    assert len(v["freistellungsauftraege"]) == 2
+    # der andere Benutzer sieht nichts davon
+    assert "Baufinanzierung" not in anderer.get("/schulden").get_data(as_text=True)

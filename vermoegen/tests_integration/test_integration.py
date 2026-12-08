@@ -12,12 +12,12 @@ DOMAIN = "vermoegen"
 
 
 async def test_config_flow_prueft_erreichbarkeit(hass: HomeAssistant, aioclient_mock, verbindung):
-    aioclient_mock.get(f"{ADRESSE}/api/v1/status", json={"version": "2026.50.2"})
+    aioclient_mock.get(f"{ADRESSE}/api/v1/status", json={"version": "2026.50.3"})
     ergebnis = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     assert ergebnis["type"] is FlowResultType.FORM
     ergebnis = await hass.config_entries.flow.async_configure(ergebnis["flow_id"], {})
     assert ergebnis["type"] is FlowResultType.CREATE_ENTRY
-    assert ergebnis["data"] == {"addon_version": "2026.50.2"}
+    assert ergebnis["data"] == {"addon_version": "2026.50.3"}
     _, _, _, kopf = aioclient_mock.mock_calls[0]
     assert kopf["Authorization"] == f"Bearer {SCHLUESSEL}" and "X-Vermoegen-Benutzer" not in kopf
 
@@ -46,7 +46,7 @@ async def test_llm_api_registriert_und_wieder_entfernt(hass: HomeAssistant, verb
     assert DOMAIN in {api.id for api in llm.async_get_apis(hass)}
     instanz = await llm.async_get_api(hass, DOMAIN, _kontext("u1"))
     namen = {t.name for t in instanz.tools}
-    assert len(namen) == 18
+    assert len(namen) == 20
     assert {"vermoegen_uebersicht", "vermoegen_regelmaessig", "vermoegen_regelmaessig_anlegen",
             "vermoegen_regelmaessig_aendern", "vermoegen_umsatz_eintragen"} <= namen
     assert "angemeldeten Home-Assistant-Benutzers" in instanz.api_prompt
