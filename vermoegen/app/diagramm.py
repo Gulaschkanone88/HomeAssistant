@@ -75,8 +75,8 @@ def linien(reihen: list[Reihe], *, null_zeigen: bool = True, hinweis: str = "",
     reihen = [r for r in reihen if any(w is not None for _, w in r.punkte)]
     alle = [(d, float(w)) for r in reihen for d, w in r.punkte if w is not None]
     if len({d for d, _ in alle}) < 2:
-        return Markup('<p class="leise">' + escape(hinweis or "Für ein Diagramm braucht es Werte an mindestens "
-                                                    "zwei Tagen.") + "</p>")
+        return Markup('<p class="leise">{}</p>').format(
+            hinweis or "Für ein Diagramm braucht es Werte an mindestens zwei Tagen.")
     werte = [w for _, w in alle] + ([0.0] if null_zeigen else [])
     unten, oben = min(werte), max(werte)
     if oben == unten:

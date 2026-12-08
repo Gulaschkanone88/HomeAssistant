@@ -3,6 +3,11 @@
 Versionen nach dem Schema Jahr.Kalenderwoche.Laufnummer (ISO-Kalenderwoche, Laufnummer ab 0 je Woche), z. B.
 2026.50.0 für die erste Fassung in KW 50/2026. Bis 0.2.0 wurde semantisch gezählt.
 
+## 2026.50.2
+
+Behoben: Ohne genug Werte für ein Verlaufsdiagramm stand der Hinweis als HTML-Text (`<p class="leise">…`) auf der
+Seite.
+
 ## 2026.50.1
 
 Darlehen mit taggenauem Tilgungsplan: Ereignisse für Auszahlung, Sondertilgung, neuen Zinssatz, neue Rate und

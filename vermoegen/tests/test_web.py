@@ -24,10 +24,12 @@ def test_ip_sperre(app):
 
 
 def test_leere_seiten(client):
-    for pfad in ("/", "/konten", "/depots", "/wertpapiere", "/sachwerte", "/schulden",
-                 "/konten/neu", "/depots/neu", "/sachwerte/neu", "/schulden/neu"):
+    for pfad in ("/", "/konten", "/depots", "/wertpapiere", "/sachwerte", "/schulden", "/regelmaessig",
+                 "/vertraege", "/freistellung", "/konten/neu", "/depots/neu", "/sachwerte/neu", "/schulden/neu",
+                 "/vertraege/neu", "/freistellung/neu"):
         r = client.get(pfad, headers=INGRESS)
         assert r.status_code == 200, pfad
+        assert b"&lt;p" not in r.data and b"&lt;svg" not in r.data, pfad  # kein maskiertes HTML
         assert b'<base href="/api/hassio_ingress/abc/">' in r.data
 
 
