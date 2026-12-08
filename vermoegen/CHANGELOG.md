@@ -3,6 +3,20 @@
 Versionen nach dem Schema Jahr.Kalenderwoche.Laufnummer (ISO-Kalenderwoche, Laufnummer ab 0 je Woche), z. B.
 2026.50.0 für die erste Fassung in KW 50/2026. Bis 0.2.0 wurde semantisch gezählt.
 
+## 2026.50.1
+
+Darlehen mit taggenauem Tilgungsplan: Ereignisse für Auszahlung, Sondertilgung, neuen Zinssatz, neue Rate und
+Saldoabgleich, Zinsmethoden 30/360, act/360 und act/365, Bereitstellungsphase bis zur ersten Rate, Zinsbindung,
+Sicherheit und finanzierter Sachwert. Neue Darlehensseite mit Kennzahlen, Stand über die Laufzeit, Zins- und
+Tilgungsanteil und Plan je Jahr. Die Restschuld rechnet jetzt taggenau statt je vollem Monat; Werte zwischen zwei
+Einträgen vom Kontoauszug können sich deshalb um einige Euro ändern. Übersicht mit gruppierter Bilanz (Konten im
+Minus als Verbindlichkeit), Balken Vermögen/Verbindlichkeiten und Vermögensgliederung. Sachwerte mit Kaufdaten,
+Nutzung, Adresse, Grundbuch, Eigenkapital und Nettorendite. Depots mit Depotnummer, Verrechnungskonto als Cash und
+G/V gesamt. Regelmäßig mit variablen Pauschalen, automatischen Posten für Darlehensraten, Dividenden und
+Vertragsbeiträge sowie Jahresübersicht je Monat. Neu: Verträge und Freistellungsaufträge. Drei neue Werkzeuge für
+Assist und MCP (Tilgungsplan, Verträge lesen, Vertrag anlegen), das Restschuld-Werkzeug kennt jetzt alle
+Ereignisarten. Datenbank-Migration auf Schema 4.
+
 ## 2026.50.0
 
 Getrennte Daten je Home-Assistant-Benutzer: Das Add-on liest den angemeldeten Benutzer aus dem Ingress und zeigt

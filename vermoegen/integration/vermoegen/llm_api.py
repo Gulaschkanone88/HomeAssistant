@@ -268,6 +268,52 @@ class Tilgungsplan(_Werkzeug):
     })
 
 
+# ---------------------------------------------------------------- Verträge
+
+_VERTRAGSKATEGORIEN = ["arbeit", "miete", "versicherung", "energie", "kommunikation", "abo", "dienstleistung",
+                       "sonstiges"]
+
+
+class Vertraege(_Werkzeug):
+    name = "vermoegen_vertraege"
+    pfad = "vertraege"
+    description = (
+        "Verträge (Versicherungen, Arbeit, Miete, Energie, Abos …) mit Partner, Nummer, Laufzeit, Kündigung und "
+        "Beitrag, dazu die Freistellungsaufträge mit dem Sparer-Pauschbetrag und den Kapitalerträgen dieses Jahres "
+        "je Bank."
+    )
+    parameters = vol.Schema({})
+
+
+class VertragAnlegen(_Werkzeug):
+    name = "vermoegen_vertrag_anlegen"
+    pfad = "vertrag"
+    schreibend = True
+    description = (
+        "Legt einen Vertrag an. Ein Beitrag erscheint automatisch als regelmäßige Ausgabe; dafür keinen eigenen "
+        "regelmäßigen Posten anlegen. Angaben vorher mit dem Nutzer klären."
+    )
+    parameters = vol.Schema({
+        vol.Required("name", description="Bezeichnung, z. B. Hausratversicherung"): str,
+        vol.Optional("kategorie"): vol.In(_VERTRAGSKATEGORIEN),
+        vol.Optional("partner", description="Vertragspartner, z. B. Versicherer"): str,
+        vol.Optional("vertragsnr"): str,
+        vol.Optional("beginn", description=_DATUM): str,
+        vol.Optional("ende", description=_DATUM + "; leer = unbefristet"): str,
+        vol.Optional("kuendigungsfrist", description="Freitext, z. B. 3 Monate zum Ablauf"): str,
+        vol.Optional("gekuendigt_zum", description=_DATUM): str,
+        vol.Optional("beitrag", description="Beitrag je Fälligkeit in EUR"): _BETRAG,
+        vol.Optional("rhythmus", description="Zahlweise in Monaten: 1, 2, 3, 6 oder 12 (Vorgabe 12)"): vol.In(
+            [1, 2, 3, 6, 12]),
+        vol.Optional("faellig", description=_DATUM + " einer Fälligkeit des Beitrags"): str,
+        vol.Optional("versicherungssumme"): _BETRAG,
+        vol.Optional("selbstbeteiligung"): _BETRAG,
+        vol.Optional("konto", description="Konto, von dem abgebucht wird"): str,
+        vol.Optional("notiz"): str,
+        _TROTZDEM: bool,
+    })
+
+
 # ---------------------------------------------------------------- Regelmäßige Einnahmen und Ausgaben
 
 _KATEGORIEN = ["gehalt", "rente", "miete_ein", "kindergeld", "wohnen", "energie", "versicherung", "mobilitaet",
@@ -334,10 +380,12 @@ class RegelmaessigAendern(_Werkzeug):
 
 API_PROMPT = (
     "Vermögen ist die private Vermögensverwaltung des angemeldeten Home-Assistant-Benutzers: Konten, Depots, "
-    "Sachwerte, Schulden und geplante regelmäßige Einnahmen und Ausgaben. Jeder Benutzer sieht nur seine "
+    "Sachwerte, Darlehen mit Tilgungsplan, Verträge, Freistellungsaufträge und geplante regelmäßige Einnahmen und "
+    "Ausgaben. Jeder Benutzer sieht nur seine "
     "eigenen Daten. Alle Beträge in EUR, Datumsangaben als JJJJ-MM-TT. Schulden werden positiv geführt und vom "
     "Nettovermögen abgezogen. Depotgewinne sind nach Durchschnittskosten gerechnet, keine steuerliche Rechnung. "
-    "Regelmäßige Posten sind Planung und werden nie gebucht; tatsächliche Zahlungen sind Kontoumsätze. Beginne "
+    "Regelmäßige Posten sind Planung und werden nie gebucht; tatsächliche Zahlungen sind Kontoumsätze. "
+    "Darlehensraten, Dividenden und Vertragsbeiträge erscheinen dort automatisch. Beginne "
     "mit vermoegen_uebersicht. Vor jedem Eintragen Betrag, Datum und Posten mit dem Nutzer abgleichen und nichts "
     "aus Vermutungen eintragen; Löschen geht nur in der Weboberfläche des Add-ons. Die Daten sind privat: nicht "
     "ungefragt vorlesen oder weitergeben."
@@ -359,6 +407,6 @@ class VermoegenLLMAPI(llm.API):
                 Uebersicht(c), Konto(c), Depot(c), Wertpapiere(c), Posten(c), Verlauf(c),
                 UmsatzEintragen(c), SaldoAbgleichen(c), TransaktionEintragen(c), KursEintragen(c),
                 BewertungEintragen(c), RestschuldEintragen(c), Tilgungsplan(c),
-                Regelmaessig(c), RegelmaessigAnlegen(c), RegelmaessigAendern(c),
+                Regelmaessig(c), RegelmaessigAnlegen(c), RegelmaessigAendern(c), Vertraege(c), VertragAnlegen(c),
             ],
         )

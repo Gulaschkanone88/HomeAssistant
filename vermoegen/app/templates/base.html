@@ -16,8 +16,9 @@
   <a href="depots" class="{{ 'aktiv' if seite == 'depots' }}">Depots</a>
   <a href="wertpapiere" class="{{ 'aktiv' if seite == 'wertpapiere' }}">Wertpapiere</a>
   <a href="sachwerte" class="{{ 'aktiv' if seite == 'sachwerte' }}">Sachwerte</a>
-  <a href="schulden" class="{{ 'aktiv' if seite == 'schulden' }}">Schulden</a>
+  <a href="schulden" class="{{ 'aktiv' if seite == 'schulden' }}">Darlehen</a>
   <a href="regelmaessig" class="{{ 'aktiv' if seite == 'regelmaessig' }}">Regelmäßig</a>
+  <a href="vertraege" class="{{ 'aktiv' if seite in ('vertraege', 'freistellung') }}">Verträge</a>
   {% if benutzer_name %}<span class="wer" title="Angemeldet in Home Assistant">{{ benutzer_name }}</span>{% endif %}
 </nav>
 <main>

@@ -136,7 +136,7 @@ def speichern(tabelle: str, werte: dict, id_: int | None = None) -> int:
     return id_
 
 
-def bearbeiten(tabelle, felder, titel, zurueck, id_=None, nach_speichern=None, pruefen=None):
+def bearbeiten(tabelle, felder, titel, zurueck, id_=None, nach_speichern=None, pruefen=None, loeschen_pfad=None):
     zeile = eigen(tabelle, id_) if id_ else None
     if request.method == "POST":
         try:
@@ -151,7 +151,8 @@ def bearbeiten(tabelle, felder, titel, zurueck, id_=None, nach_speichern=None, p
             neu = speichern(tabelle, werte, id_)
             flash("Gespeichert.", "ok")
             return weiter(nach_speichern(neu) if nach_speichern else zurueck)
-    return render_template("formular.html", titel=titel, felder=formular(felder, zeile), zurueck=zurueck)
+    return render_template("formular.html", titel=titel, felder=formular(felder, zeile), zurueck=zurueck,
+                           loeschen_pfad=loeschen_pfad)
 
 
 def _heute():
@@ -1096,6 +1097,209 @@ def regelmaessig_loeschen(id_):
     con().commit()
     flash("Posten gelöscht.", "ok")
     return weiter("regelmaessig")
+
+
+# ---------------------------------------------------------------- Verträge
+
+VERTRAGSKATEGORIEN = {"arbeit": "Arbeitsverträge", "miete": "Mietverträge", "versicherung": "Versicherungsverträge",
+                      "energie": "Energie und Wasser", "kommunikation": "Telefon, Internet, Rundfunk",
+                      "abo": "Abos und Mitgliedschaften", "dienstleistung": "Dienstleistungs-/Kaufverträge",
+                      "sonstiges": "Sonstige Verträge"}
+
+
+def vertrag_felder() -> list[dict]:
+    return [
+        {"name": "name", "label": "Bezeichnung", "typ": "text", "pflicht": True,
+         "hilfe": "z. B. Haftpflichtversicherung privat, Stromvertrag, Arbeitsvertrag"},
+        {"name": "kategorie", "label": "Kategorie", "typ": "select", "optionen": VERTRAGSKATEGORIEN,
+         "vorgabe": "versicherung"},
+        {"name": "partner", "label": "Vertragspartner", "typ": "text"},
+        {"name": "vertragsnr", "label": "Vertrags- / Versicherungsnummer", "typ": "text"},
+        {"name": "beginn", "label": "Vertragsbeginn", "typ": "date"},
+        {"name": "ende", "label": "Vertragsende (leer: unbefristet)", "typ": "date"},
+        {"name": "kuendigungsfrist", "label": "Kündigungsfrist", "typ": "text",
+         "hilfe": "z. B. 3 Monate zum Ablauf, 1 Monat zum Monatsende"},
+        {"name": "gekuendigt_zum", "label": "Gekündigt zum", "typ": "date"},
+        {"name": "beitrag", "label": "Beitrag je Fälligkeit", "typ": "zahl",
+         "hilfe": "Erscheint automatisch als Ausgabe unter „Regelmäßig“, bis zum Ende oder zur Kündigung."},
+        {"name": "rhythmus", "label": "Zahlweise", "typ": "select",
+         "optionen": {str(k): v for k, v in regelmaessig.RHYTHMEN.items()}, "vorgabe": "12"},
+        {"name": "faellig", "label": "Fällig am (eine Fälligkeit)", "typ": "date",
+         "hilfe": "Von hier an im Rhythmus; leer: ab Vertragsbeginn."},
+        {"name": "versicherungssumme", "label": "Versicherungssumme", "typ": "zahl"},
+        {"name": "selbstbeteiligung", "label": "Selbstbeteiligung", "typ": "zahl"},
+        {"name": "konto_id", "label": "Abbuchung von Konto", "typ": "select", "optionen": _konten_auswahl()},
+        {"name": "erloschen", "label": "Erloschen (beendet, nur noch im Archiv)", "typ": "checkbox"},
+        {"name": "notiz", "label": "Notiz", "typ": "textarea"},
+    ]
+
+
+def _vertrag_pruefen(werte: dict) -> dict:
+    werte = _konto_pruefen(werte)
+    werte["rhythmus"] = int(werte.get("rhythmus") or 12)
+    if werte.get("ende") and werte.get("beginn") and werte["ende"] < werte["beginn"]:
+        raise Eingabefehler("Das Vertragsende liegt vor dem Beginn.")
+    return werte
+
+
+def vertrag_status(v, heute: str) -> str:
+    if v["erloschen"]:
+        return "erloschen"
+    ende = min(x for x in (v["ende"], v["gekuendigt_zum"]) if x) if (v["ende"] or v["gekuendigt_zum"]) else ""
+    if ende and ende < heute:
+        return "abgelaufen"
+    if v["gekuendigt_zum"]:
+        return "gekündigt"
+    return "aktiv"
+
+
+@bp.get("/vertraege")
+def vertraege():
+    heute = _heute()
+    alle = request.args.get("alle") == "1"
+    gruppen: list[tuple[str, list[dict]]] = []
+    # aus den übrigen Daten, nur zur Übersicht (gepflegt wird dort)
+    konten = [{"name": k["name"], "partner": k["institut"], "nr": k["iban"], "link": f"konten/{k['id']}"}
+              for k in con().execute("SELECT * FROM konto WHERE benutzer = ?" + ("" if alle else " AND aktiv = 1")
+                                     + " ORDER BY name", (benutzer(),))]
+    depots_ = [{"name": d["name"], "partner": d["institut"], "nr": d["depotnummer"], "link": f"depots/{d['id']}"}
+               for d in con().execute("SELECT * FROM depot WHERE benutzer = ?" + ("" if alle else " AND aktiv = 1")
+                                      + " ORDER BY name", (benutzer(),))]
+    beteiligungen = [{"name": s["name"], "partner": "", "nr": "", "link": f"sachwerte/{s['id']}",
+                      "beginn": s["anschaffung_datum"]}
+                     for s in con().execute("SELECT * FROM sachwert WHERE benutzer = ? AND kategorie = 'beteiligung'"
+                                            + ("" if alle else " AND aktiv = 1") + " ORDER BY name", (benutzer(),))]
+    schulden_ = [{"name": s["name"], "partner": s["glaeubiger"], "nr": s["vertragsnr"], "link": f"schulden/{s['id']}",
+                  "beginn": s["beginn"]}
+                 for s in con().execute("SELECT * FROM schuld WHERE benutzer = ?" + ("" if alle else " AND aktiv = 1")
+                                        + " ORDER BY name", (benutzer(),))]
+    for titel, liste in (("Forderungen (Konten)", konten), ("Depots", depots_), ("Beteiligungen", beteiligungen),
+                         ("Verbindlichkeiten", schulden_)):
+        if liste:
+            gruppen.append((titel, [dict(x, automatisch=True) for x in liste]))
+    eigene = con().execute("SELECT v.*, k.name AS konto_name FROM vertrag v LEFT JOIN konto k ON k.id = v.konto_id "
+                           "WHERE v.benutzer = ? ORDER BY v.name", (benutzer(),)).fetchall()
+    for schluessel, titel in VERTRAGSKATEGORIEN.items():
+        zeilen = []
+        for v in eigene:
+            if v["kategorie"] != schluessel:
+                continue
+            status = vertrag_status(v, heute)
+            if not alle and status in ("erloschen", "abgelaufen"):
+                continue
+            beitrag = zahl(v["beitrag"], leer_ist_null=True)
+            jahr = beitrag * 12 / max(int(v["rhythmus"] or 12), 1) if beitrag else NULL
+            zeilen.append({"name": v["name"], "partner": v["partner"], "nr": v["vertragsnr"], "beginn": v["beginn"],
+                           "ende": v["ende"], "gekuendigt_zum": v["gekuendigt_zum"], "status": status,
+                           "jahresbeitrag": jahr, "link": f"vertraege/{v['id']}", "id": v["id"],
+                           "versicherungssumme": v["versicherungssumme"], "selbstbeteiligung": v["selbstbeteiligung"]})
+        if zeilen:
+            gruppen.append((titel, zeilen))
+    beitraege = sum((z["jahresbeitrag"] for _, zs in gruppen for z in zs
+                     if not z.get("automatisch") and z["status"] in ("aktiv", "gekündigt")), NULL)
+    versicherungen = sum((z["jahresbeitrag"] for t, zs in gruppen if t == VERTRAGSKATEGORIEN["versicherung"]
+                          for z in zs if z["status"] in ("aktiv", "gekündigt")), NULL)
+    return render_template("vertraege.html", gruppen=gruppen, alle=alle, beitraege=beitraege,
+                           versicherungen=versicherungen)
+
+
+@bp.route("/vertraege/neu", methods=["GET", "POST"])
+def vertrag_neu():
+    return bearbeiten("vertrag", vertrag_felder(), "Neuer Vertrag", "vertraege", pruefen=_vertrag_pruefen)
+
+
+@bp.route("/vertraege/<int:id_>", methods=["GET", "POST"])
+def vertrag_bearbeiten(id_):
+    return bearbeiten("vertrag", vertrag_felder(), "Vertrag bearbeiten", "vertraege", id_, pruefen=_vertrag_pruefen,
+                      loeschen_pfad=f"vertraege/{id_}/loeschen")
+
+
+@bp.post("/vertraege/<int:id_>/loeschen")
+def vertrag_loeschen(id_):
+    eigen("vertrag", id_)
+    con().execute("DELETE FROM vertrag WHERE id = ?", (id_,))
+    con().commit()
+    flash("Vertrag gelöscht.", "ok")
+    return weiter("vertraege")
+
+
+# ---------------------------------------------------------------- Freistellungsaufträge
+
+# Sparer-Pauschbetrag seit 1.1.2023 (§ 20 Abs. 9 EStG, Jahressteuergesetz 2022); bis 2022 801 / 1.602 €
+PAUSCHBETRAG = {"einzeln": Decimal(1000), "gemeinsam": Decimal(2000)}
+
+FREISTELLUNG_FELDER = [
+    {"name": "inhaber", "label": "Name (Auftraggeber)", "typ": "text", "pflicht": True},
+    {"name": "institut", "label": "Bank", "typ": "text", "pflicht": True},
+    {"name": "betrag", "label": "Betrag", "typ": "zahl", "pflicht": True},
+    {"name": "gueltig_ab", "label": "Gültig ab", "typ": "date", "pflicht": True},
+    {"name": "gueltig_bis", "label": "Gültig bis (leer: unbefristet)", "typ": "date"},
+    {"name": "gemeinsam", "label": "Gemeinsamer Auftrag von Ehe- oder Lebenspartnern", "typ": "checkbox",
+     "hilfe": "Dann gilt der doppelte Pauschbetrag für beide zusammen."},
+    {"name": "notiz", "label": "Notiz", "typ": "textarea"},
+]
+
+
+def kapitalertraege(jahr: str) -> dict[str, Decimal]:
+    """Dividenden brutto und realisierte Gewinne im Jahr je Bank (Institut des Depots), aus den Transaktionen."""
+    ergebnis: dict[str, Decimal] = {}
+    for d in con().execute("SELECT * FROM depot WHERE benutzer = ?", (benutzer(),)):
+        bank = (d["institut"] or d["name"]).strip()
+        summe = NULL
+        for t in con().execute("SELECT betrag FROM transaktion WHERE depot_id = ? AND art = 'dividende' "
+                               "AND substr(datum, 1, 4) = ?", (d["id"], jahr)):
+            summe += zahl(t["betrag"])
+        ende = b.depot_positionen(con(), d["id"], f"{jahr}-12-31")
+        anfang = b.depot_positionen(con(), d["id"], f"{int(jahr) - 1}-12-31")
+        vorher = {p.wertpapier_id: p.realisiert for p in anfang}
+        summe += sum((p.realisiert - vorher.get(p.wertpapier_id, NULL) for p in ende), NULL)
+        ergebnis[bank] = ergebnis.get(bank, NULL) + summe
+    return ergebnis
+
+
+@bp.get("/freistellung")
+def freistellungen():
+    heute = _heute()
+    jahr = heute[:4]
+    zeilen = con().execute("SELECT * FROM freistellung WHERE benutzer = ? ORDER BY inhaber, gueltig_ab DESC",
+                           (benutzer(),)).fetchall()
+    gueltig = [z for z in zeilen if z["gueltig_ab"] <= heute and (not z["gueltig_bis"] or z["gueltig_bis"] >= heute)]
+    je_person: dict[str, dict] = {}
+    for z in gueltig:
+        p = je_person.setdefault(z["inhaber"], {"summe": NULL, "gemeinsam": False})
+        p["summe"] += zahl(z["betrag"])
+        p["gemeinsam"] = p["gemeinsam"] or bool(z["gemeinsam"])
+    for p in je_person.values():
+        p["hoechst"] = PAUSCHBETRAG["gemeinsam" if p["gemeinsam"] else "einzeln"]
+        p["frei"] = p["hoechst"] - p["summe"]
+    ertraege = kapitalertraege(jahr)
+    verbrauch = []
+    for z in gueltig:
+        bank = z["institut"].strip().casefold()
+        e = sum((w for k, w in ertraege.items() if k.casefold() == bank or bank in k.casefold()), NULL)
+        verbrauch.append((z, e))
+    return render_template("freistellung.html", zeilen=zeilen, je_person=je_person, verbrauch=verbrauch, jahr=jahr,
+                           heute=heute, pauschbetrag=PAUSCHBETRAG)
+
+
+@bp.route("/freistellung/neu", methods=["GET", "POST"])
+def freistellung_neu():
+    return bearbeiten("freistellung", FREISTELLUNG_FELDER, "Neuer Freistellungsauftrag", "freistellung")
+
+
+@bp.route("/freistellung/<int:id_>", methods=["GET", "POST"])
+def freistellung_bearbeiten(id_):
+    return bearbeiten("freistellung", FREISTELLUNG_FELDER, "Freistellungsauftrag bearbeiten", "freistellung", id_,
+                      loeschen_pfad=f"freistellung/{id_}/loeschen")
+
+
+@bp.post("/freistellung/<int:id_>/loeschen")
+def freistellung_loeschen(id_):
+    eigen("freistellung", id_)
+    con().execute("DELETE FROM freistellung WHERE id = ?", (id_,))
+    con().commit()
+    flash("Freistellungsauftrag gelöscht.", "ok")
+    return weiter("freistellung")
 
 
 # ---------------------------------------------------------------- Daten aus der Zeit vor der Benutzertrennung

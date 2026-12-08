@@ -16,7 +16,7 @@ def _text(wert, maximal=500) -> str:
     return (wert or "").strip()[:maximal] if isinstance(wert, str) else ("" if wert is None else str(wert)[:maximal])
 
 
-TABELLEN_MIT_BENUTZER = ("konto", "depot", "sachwert", "schuld", "wiederkehrend")
+TABELLEN_MIT_BENUTZER = ("konto", "depot", "sachwert", "schuld", "wiederkehrend", "vertrag", "freistellung")
 
 # Wertpapiere sind gemeinsame Stammdaten (eine ISIN, eine Kursreihe). Sichtbar ist eins für den Benutzer, der es
 # angelegt hat oder es in einem seiner Depots führt.

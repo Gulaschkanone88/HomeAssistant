@@ -34,35 +34,75 @@ diesem Tag werden aufaddiert, ältere werden angezeigt, zählen aber nicht. Weic
 Einstand wird nach der Durchschnittskostenmethode geführt: Kaufgebühren erhöhen den Einstand, ein Verkauf mindert ihn
 anteilig, der realisierte Gewinn ist Verkaufserlös minus Gebühren, Steuern und anteiligem Einstand. Bewertet wird mit
 dem letzten Kurs bis zum Stichtag, ohne eingetragenen Kurs mit dem letzten Transaktionskurs (die Übersicht weist
-darauf hin). Das ist eine Übersicht, keine steuerliche Rechnung: Für die Abgeltungsteuer gilt FIFO, und
-Vorabpauschalen oder Teilfreistellungen werden nicht berechnet. Das Verrechnungskonto eines Depots wird als normales
-Konto angelegt.
+darauf hin). „G/V gesamt“ ist unrealisierter plus realisierter Gewinn plus Dividenden. Das ist eine Übersicht, keine
+steuerliche Rechnung: Für die Abgeltungsteuer gilt FIFO, und Vorabpauschalen oder Teilfreistellungen werden nicht
+berechnet. Das Verrechnungskonto wird als normales Konto angelegt und im Depot ausgewählt; die Depotseite zeigt es
+dann als Cash und den Wert mit Cash, im Vermögen zählt es nur einmal als Konto.
 
-**Sachwerte** (Immobilie, Fahrzeug, Edelmetall usw.) haben datierte Bewertungen; es gilt jeweils die letzte bis zum
-Stichtag. Damit der Verlauf stimmt, die erste Bewertung auf das Kaufdatum legen.
+**Sachwerte** (Immobilie, Fahrzeug, Edelmetall, Beteiligung usw.) haben datierte Bewertungen; es gilt jeweils die
+letzte bis zum Stichtag. Damit der Verlauf stimmt, die erste Bewertung auf das Kaufdatum legen. Dazu kommen Kaufdatum
+und Kaufpreis, Nutzung, Adresse und die Angaben aus dem Grundbuch (Bestand, Abteilung II und III). Darlehen, die
+den Sachwert finanzieren, und regelmäßige Posten, die zu ihm gehören (Miete, Hausgeld, Grundsteuer), werden beim
+Darlehen bzw. Posten ausgewählt. Die Seite des Sachwerts zeigt dann Eigenkapital (Wert minus Restschulden),
+Beleihung, Wertänderung seit Kauf, den Nettoertrag im Jahr (Einnahmen minus Kosten ohne Darlehensraten), die
+Nettorendite auf Kaufpreis und Wert und den Cashflow nach Raten.
 
-**Schulden** (Baufinanzierung, Autokredit, Privatdarlehen) haben Ursprungsbetrag, Beginn, optional Sollzins und
-monatliche Rate sowie datierte Restschuld-Einträge, etwa aus dem Jahreskontoauszug. Ausgangspunkt ist der letzte
-Eintrag, sonst der Ursprungsbetrag. Sind Zins und Rate hinterlegt, rechnet das Add-on die Restschuld ab dort je
-vollem Monat wie bei einem Annuitätendarlehen fort (Restschuld plus Monatszins minus Rate, nie unter null); die Seite
-der Schuld sagt dann, ab welchem Stand gerechnet wird. Sondertilgungen, Zinsbindungsenden und abweichende
-Zahltage kennt die Rechnung nicht, der nächste Eintrag vom Kontoauszug macht den Wert wieder genau. Ohne Rate bleibt
-die Restschuld bis zum nächsten Eintrag stehen.
+**Darlehen und Schulden** haben Darlehensbetrag, Beginn, Sollzins, monatliche Rate, den Tag der ersten vollen Rate,
+die Zinsmethode, das Ende der Zinsbindung und optional Sicherheit und finanzierten Sachwert. Dazu kommen datierte
+Ereignisse: Auszahlung (Teilauszahlungen in der Bauphase), Sondertilgung, neuer Zinssatz, neue Rate und
+Saldoabgleich (Stand laut Bank, etwa aus dem Jahreskontoauszug). Ohne Auszahlung gilt der Darlehensbetrag am Beginn
+als ausgezahlt.
 
-Die **Übersicht** zeigt das Nettovermögen (Konten + Depots + Sachwerte − Schulden). Inaktive Posten fehlen in den
-heutigen Summen, zählen im Verlauf aber mit; wer ein Konto auflöst, gleicht es vorher auf 0 ab.
+Daraus rechnet das Add-on einen Tilgungsplan bis zum Ende: Zinsen laufen taggenau nach der Zinsmethode (Vorgabe
+30/360, die deutsche kaufmännische Methode, sonst act/360 oder act/365) auf den jeweiligen Stand, jeder Abschnitt
+mit gleichem Stand für sich auf Cent gerundet. Am Zahltag (Tag der ersten Rate) werden vor der ersten Rate nur die
+Zinsen fällig (Bereitstellungsphase), danach die Rate, deren Rest tilgt. Ein Saldoabgleich setzt den Stand auf den
+Wert der Bank; bis dahin aufgelaufene Zinsen bleiben stehen und gehen mit der nächsten Rate ab. Am selben Tag gilt:
+erst Zinsen bis zu diesem Tag, dann neue Rate oder neuer Zinssatz, dann die Zahlung, dann Auszahlung, Sondertilgung
+und Saldoabgleich. Nachgerechnet ist das an einem echten Baudarlehen mit dreizehn Teilauszahlungen: Zinsen, Raten und Stände
+stimmen auf den Cent mit dem Tilgungsplan der bisherigen Software und den Salden der Bank überein. Die Seite des Darlehens zeigt Restschuld, Rate, voraussichtliches
+Ende, Zinsen bisher und noch offen, Zinsen und Tilgung im laufenden Jahr, die Restschuld am Ende der Zinsbindung,
+den Stand über die ganze Laufzeit, den Zins- und Tilgungsanteil der Rate und den Plan je Jahr mit den
+Einzelbuchungen. Weicht die Bank ab (andere Rundung, Gebühren), macht der nächste Saldoabgleich den Wert wieder genau.
 
-**Regelmäßige Einnahmen und Ausgaben** (Gehalt, Miete, Versicherungen, Abos, Sparpläne, Kreditraten) sind Planung:
-Das Add-on bucht sie nie, tatsächliche Zahlungen bleiben Kontoumsätze. Jeder Posten hat einen Betrag je Fälligkeit,
-einen Rhythmus (monatlich, alle 2 Monate, vierteljährlich, halbjährlich, jährlich), eine erste und optional eine
-letzte Fälligkeit, eine Kategorie und optional ein Konto. Fällig ist er jeweils am selben Tag des Monats wie die
-erste Fälligkeit, in kürzeren Monaten am Monatsletzten. Die Seite „Regelmäßig“ zeigt Einnahmen, Ausgaben und
-Überschuss je Monat als Durchschnitt der nächsten zwölf Monate (jährliche Posten zählen also mit einem Zwölftel,
-befristete nur bis zu ihrem Ende), die Sparquote (Posten der Kategorie „Sparen / Sparplan“ plus Überschuss, geteilt
-durch die Einnahmen), die Summen je Kategorie, die Fälligkeiten der nächsten 60 Tage und eine Prognose der Konten für
-zwölf Monate: die Summe der aktiven Konten heute, fortgeschrieben nur mit diesen Posten. Ändert sich ein Betrag zu
-einem Datum, etwa bei einer Gehaltserhöhung, den alten Posten mit einer letzten Fälligkeit beenden und einen neuen
-anlegen; der Assistent macht das mit „ab“ selbst.
+Die **Übersicht** zeigt das Nettovermögen (Konten + Depots + Sachwerte − Schulden) und eine Bilanz: Vermögen nach
+Bankguthaben, Wertpapieren und Kategorien der Sachwerte, Verbindlichkeiten nach Art der Darlehen. Konten im Minus
+(Dispo, Kreditkarte) stehen bei den Verbindlichkeiten. Dazu kommen ein gestapelter Balken Vermögen gegen
+Verbindlichkeiten und die Vermögensgliederung als Ring. Inaktive Posten fehlen in den heutigen Summen, zählen im
+Verlauf aber mit; wer ein Konto auflöst, gleicht es vorher auf 0 ab.
+
+**Regelmäßige Einnahmen und Ausgaben** (Gehalt, Miete, Versicherungen, Abos, Sparpläne) sind Planung: Das Add-on
+bucht sie nie, tatsächliche Zahlungen bleiben Kontoumsätze. Jeder Posten hat einen Betrag je Fälligkeit, einen
+Rhythmus (monatlich, alle 2 Monate, vierteljährlich, halbjährlich, jährlich), eine erste und optional eine letzte
+Fälligkeit, eine Kategorie und optional ein Konto und einen Sachwert. Fällig ist er jeweils am selben Tag des Monats
+wie die erste Fälligkeit, in kürzeren Monaten am Monatsletzten. Als „variabel“ markierte Posten sind geschätzte
+Pauschalen (Lebensmittel, Freizeit); die Monatsrechnung zeigt, was nach den festen Posten verbleibt und was nach den
+Pauschalen.
+
+Drei Arten von Posten entstehen automatisch und lassen sich nur an ihrer Quelle ändern: die aktuelle Rate jedes
+aktiven Darlehens bis zu seinem voraussichtlichen Ende (abwählbar beim Darlehen, wenn die Rate schon als eigener
+Posten erfasst ist), die Dividenden je Depot als Durchschnitt der letzten zwölf Monate (netto) und die Beiträge
+laufender Verträge.
+
+Die Seite „Regelmäßig“ zeigt Einnahmen, Ausgaben und Überschuss je Monat als Durchschnitt der nächsten zwölf Monate
+(jährliche Posten zählen also mit einem Zwölftel, befristete nur bis zu ihrem Ende), die Sparquote (Posten der
+Kategorie „Sparen / Sparplan“ plus Überschuss, geteilt durch die Einnahmen), einen Balken regelmäßig gegen variabel,
+die Jahresübersicht je Monat, die Summen je Kategorie, die Fälligkeiten der nächsten 60 Tage und eine Prognose der
+Konten für zwölf Monate: die Summe der aktiven Konten heute, fortgeschrieben nur mit diesen Posten. Ändert sich ein
+Betrag zu einem Datum, etwa bei einer Gehaltserhöhung, den alten Posten mit einer letzten Fälligkeit beenden und
+einen neuen anlegen; der Assistent macht das mit „ab“ selbst.
+
+**Verträge** (Arbeit, Miete, Versicherung, Energie, Telefon und Rundfunk, Abos, Dienstleistung und Kauf, Sonstiges)
+haben Vertragspartner, Nummer, Beginn, Ende, Kündigungsfrist, „gekündigt zum“ und optional einen Beitrag mit
+Zahlweise, Versicherungssumme und Selbstbeteiligung. Laufende Beiträge erscheinen unter „Regelmäßig“, bis zum
+Vertragsende oder zur Kündigung. „Erloschen“ nimmt einen Vertrag aus der aktiven Liste. Konten, Depots,
+Beteiligungen und Darlehen stehen in der Vertragsliste zur Übersicht mit.
+
+**Freistellungsaufträge** je Person und Bank mit Gültigkeit. Die Seite prüft die Summe je Person gegen den
+Sparer-Pauschbetrag (seit 2023 1.000 € je Person, 2.000 € bei gemeinsamem Auftrag, § 20 Abs. 9 EStG) und zeigt, wie
+viel im laufenden Jahr ausgeschöpft ist: Dividenden brutto und realisierte Kursgewinne der Depots, deren Bank zum
+Auftrag passt. Zinsen, Verlustverrechnung und Teilfreistellung kennt das Add-on nicht; maßgeblich ist die
+Steuerbescheinigung der Bank.
 
 ## Diagramme
 
@@ -113,9 +153,10 @@ in Home Assistant sagt, wenn sie neu ist oder aktualisiert wurde. Einrichten:
 3. In der Integration „Model Context Protocol Server“ (oder beim Sprachassistenten) unter „Steuerung von Home
    Assistant“ zusätzlich die API „Vermögen“ einschalten.
 
-Die Werkzeuge lesen Übersicht, Konten mit Umsätzen, Depots, Wertpapiere, Sachwerte und Schulden, Verläufe und die
-regelmäßigen Posten und tragen Umsätze, Saldenabgleiche, Transaktionen, Kurse, Bewertungen, Restschulden und
-regelmäßige Posten ein. Bei regelmäßigen Posten lassen sich außerdem Betrag, Ende und Aktiv ändern. Alles andere
+Die 18 Werkzeuge lesen Übersicht mit Bilanz, Konten mit Umsätzen, Depots, Wertpapiere, Sachwerte und Darlehen,
+Tilgungspläne, Verläufe, die regelmäßigen Posten, Verträge und Freistellungsaufträge und tragen Umsätze,
+Saldenabgleiche, Transaktionen, Kurse, Bewertungen, Darlehensereignisse (Saldoabgleich, Auszahlung, Sondertilgung,
+neuer Zinssatz, neue Rate), regelmäßige Posten und Verträge ein. Bei regelmäßigen Posten lassen sich außerdem Betrag, Ende und Aktiv ändern. Alles andere
 Ändern und jedes Löschen geht nur in der Oberfläche.
 
 Jeder Aufruf gilt für den Home-Assistant-Benutzer, dem das Gespräch gehört: beim MCP-Server der Benutzer, dessen

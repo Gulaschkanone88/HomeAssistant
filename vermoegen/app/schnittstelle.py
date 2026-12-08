@@ -16,8 +16,9 @@ from decimal import Decimal
 from flask import Blueprint, abort, current_app, g, jsonify, request
 
 from . import BENUTZER_ID, __version__, berechnung as b, darlehen, dienste, regelmaessig
-from .geld import Eingabefehler, datum
-from .views import (KONTOARTEN, SACHWERTKATEGORIEN, TRANSAKTIONSARTEN, WERTPAPIERARTEN, bilanz, con)
+from .geld import Eingabefehler, datum, text_aus, zahl
+from .views import (KONTOARTEN, PAUSCHBETRAG, SACHWERTKATEGORIEN, TRANSAKTIONSARTEN, VERTRAGSKATEGORIEN,
+                    WERTPAPIERARTEN, bilanz, con, kapitalertraege, vertrag_status)
 
 api = Blueprint("schnittstelle", __name__, url_prefix="/api/v1")
 
@@ -446,3 +447,71 @@ def regelmaessig_aendern():
     betroffen = [x for x in liste if x["id"] in (e["id"], ergebnis["nachfolger_id"])]
     return jsonify(gespeichert=True, geaendert=ergebnis["geaendert"], posten=[_regelmaessig_aus(x, b.heute())
                                                                             for x in betroffen])
+
+
+# ---------------------------------------------------------------- Verträge und Freistellungsaufträge
+
+@api.get("/vertraege")
+def vertraege_lesen():
+    heute = b.heute()
+    vertraege = []
+    for v in con().execute("SELECT v.*, k.name AS konto_name FROM vertrag v LEFT JOIN konto k ON k.id = v.konto_id "
+                           "WHERE v.benutzer = ? ORDER BY v.kategorie, v.name", (g.benutzer,)):
+        beitrag = v["beitrag"]
+        vertraege.append({
+            "id": v["id"], "name": v["name"], "kategorie": v["kategorie"],
+            "kategorie_name": VERTRAGSKATEGORIEN.get(v["kategorie"]), "partner": v["partner"] or None,
+            "vertragsnr": v["vertragsnr"] or None, "beginn": v["beginn"] or None, "ende": v["ende"] or None,
+            "kuendigungsfrist": v["kuendigungsfrist"] or None, "gekuendigt_zum": v["gekuendigt_zum"] or None,
+            "status": vertrag_status(v, heute), "beitrag": zahl_aus(beitrag) if beitrag else None,
+            "rhythmus_monate": v["rhythmus"],
+            "jahresbeitrag": zahl_aus(Decimal(beitrag) * 12 / max(int(v["rhythmus"] or 12), 1)) if beitrag else None,
+            "versicherungssumme": zahl_aus(v["versicherungssumme"]) if v["versicherungssumme"] else None,
+            "selbstbeteiligung": zahl_aus(v["selbstbeteiligung"]) if v["selbstbeteiligung"] else None,
+            "konto": v["konto_name"], "notiz": v["notiz"] or None})
+    fsa = [{"id": f["id"], "inhaber": f["inhaber"], "bank": f["institut"], "betrag": zahl_aus(f["betrag"]),
+            "gueltig_ab": f["gueltig_ab"], "gueltig_bis": f["gueltig_bis"] or None, "gemeinsam": bool(f["gemeinsam"])}
+           for f in con().execute("SELECT * FROM freistellung WHERE benutzer = ? ORDER BY inhaber", (g.benutzer,))]
+    return jsonify(
+        vertraege=vertraege, kategorien=VERTRAGSKATEGORIEN, freistellungsauftraege=fsa,
+        kapitalertraege_dieses_jahr={k: zahl_aus(w) for k, w in kapitalertraege(heute[:4]).items()},
+        sparer_pauschbetrag={k: zahl_aus(w) for k, w in PAUSCHBETRAG.items()},
+        hinweis="Beiträge laufender Verträge zählen unter Regelmäßig als Ausgabe. Kapitalerträge: Dividenden "
+                "brutto und realisierte Kursgewinne je Bank des Depots, ohne Zinsen und Teilfreistellung.",
+    )
+
+
+@api.post("/vertrag")
+def vertrag_anlegen():
+    daten = _daten()
+    name = str(daten.get("name") or "").strip()[:200]
+    if not name:
+        raise Eingabefehler("Bezeichnung fehlt.")
+    kategorie = str(daten.get("kategorie") or "sonstiges")
+    if kategorie not in VERTRAGSKATEGORIEN:
+        raise Eingabefehler("Kategorie muss eine von " + ", ".join(VERTRAGSKATEGORIEN) + " sein.")
+    werte = {"benutzer": g.benutzer, "name": name, "kategorie": kategorie}
+    for feld_ in ("partner", "vertragsnr", "kuendigungsfrist", "notiz"):
+        werte[feld_] = str(daten.get(feld_) or "").strip()[:500]
+    for feld_ in ("beginn", "ende", "gekuendigt_zum", "faellig"):
+        werte[feld_] = datum(daten[feld_]) if daten.get(feld_) else ""
+    for feld_ in ("beitrag", "versicherungssumme", "selbstbeteiligung"):
+        werte[feld_] = text_aus(abs(zahl(daten[feld_]))) if daten.get(feld_) not in (None, "") else ""
+    rhythmus = int(daten.get("rhythmus") or 12)
+    if rhythmus not in regelmaessig.RHYTHMEN:
+        raise Eingabefehler("Rhythmus in Monaten angeben (1, 2, 3, 6 oder 12).")
+    werte["rhythmus"] = rhythmus
+    werte["konto_id"] = (dienste.finden(con(), "konto", daten.get("konto"), "Konto", benutzer=g.benutzer)["id"]
+                         if daten.get("konto") else None)
+    if werte["ende"] and werte["beginn"] and werte["ende"] < werte["beginn"]:
+        raise Eingabefehler("Das Vertragsende liegt vor dem Beginn.")
+    doppelt = con().execute("SELECT id FROM vertrag WHERE benutzer = ? AND lower(name) = lower(?) AND partner = ? "
+                            "AND erloschen = 0", (g.benutzer, name, werte["partner"])).fetchone()
+    if doppelt and not _ja(daten.get("trotzdem")):
+        raise Eingabefehler(f"Einen laufenden Vertrag „{name}“ bei diesem Partner gibt es schon (Nr. {doppelt['id']}); "
+                            "mit trotzdem=true ein zweites Mal anlegen.")
+    spalten = list(werte)
+    cur = con().execute(f"INSERT INTO vertrag ({', '.join(spalten)}) VALUES ({', '.join('?' * len(spalten))})",
+                        [werte[x] for x in spalten])
+    con().commit()
+    return jsonify(gespeichert=True, id=cur.lastrowid, name=name), 201
