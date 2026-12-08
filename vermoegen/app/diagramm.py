@@ -69,7 +69,9 @@ def _beschriftungen(start: int, ende: int) -> list[tuple[int, str]]:
     return marken
 
 
-def linien(reihen: list[Reihe], *, null_zeigen: bool = True, hinweis: str = "") -> Markup:
+def linien(reihen: list[Reihe], *, null_zeigen: bool = True, hinweis: str = "",
+           markierung: tuple[str, str] | None = None) -> Markup:
+    """markierung: (iso-datum, text) zeichnet eine senkrechte Linie, etwa für „heute“."""
     reihen = [r for r in reihen if any(w is not None for _, w in r.punkte)]
     alle = [(d, float(w)) for r in reihen for d, w in r.punkte if w is not None]
     if len({d for d, _ in alle}) < 2:
@@ -102,6 +104,10 @@ def linien(reihen: list[Reihe], *, null_zeigen: bool = True, hinweis: str = "") 
     for tag, text in _beschriftungen(start, ende):
         teile.append(f'<line x1="{x(tag):.1f}" x2="{x(tag):.1f}" y1="{RAND_O}" y2="{HOEHE - RAND_U}" class="gitter"/>')
         teile.append(f'<text x="{x(tag):.1f}" y="{HOEHE - 8}" text-anchor="middle">{escape(text)}</text>')
+    if markierung and start <= _tag(markierung[0]) <= ende:
+        mx = x(_tag(markierung[0]))
+        teile.append(f'<line x1="{mx:.1f}" x2="{mx:.1f}" y1="{RAND_O}" y2="{HOEHE - RAND_U}" class="markierung"/>')
+        teile.append(f'<text x="{mx + 4:.1f}" y="{RAND_O + 12}" class="markierung">{escape(markierung[1])}</text>')
     basis = y(min(max(unten, 0), oben))
     for r in reihen:
         pkt = [(_tag(d), float(v), d, v) for d, v in r.punkte if v is not None]

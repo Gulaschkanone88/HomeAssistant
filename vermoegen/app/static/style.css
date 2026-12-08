@@ -37,6 +37,8 @@ a.kachel:hover { text-decoration: none; border-color: var(--akzent); }
 .kachel > span { color: var(--leise); font-size: .85rem; }
 .kachel strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
 .kachel.gross strong { font-size: 1.6rem; }
+.kachel small { color: var(--leise); font-size: .85rem; }
+tr.aktuell td { font-weight: 600; }
 .spalten { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 1rem; align-items: start; }
 .karte, .formular { background: var(--karte); border: 1px solid var(--linie); border-radius: 10px; padding: 1rem; margin: 1rem 0; }
 .formular { max-width: 560px; }
@@ -67,6 +69,8 @@ svg.diagramm { width: 100%; height: auto; background: var(--karte); border: 1px 
 svg.diagramm text { font-size: 11px; fill: var(--leise); }
 svg.diagramm .gitter { stroke: var(--linie); }
 svg.diagramm .null { stroke: var(--leise); }
+svg.diagramm line.markierung { stroke: var(--neg); stroke-dasharray: 4 3; }
+svg.diagramm text.markierung { fill: var(--neg); font-size: 11px; }
 svg.diagramm .linie { fill: none; stroke-width: 2.5; stroke-linejoin: round; }
 svg.diagramm .linie.gestrichelt { stroke-dasharray: 6 4; stroke-width: 2; }
 svg.diagramm .flaeche { opacity: .12; }

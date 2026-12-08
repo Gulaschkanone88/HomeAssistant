@@ -169,9 +169,18 @@ def bewertung(con, sachwert_id: int, tag, wert, notiz="") -> int:
     return cur.lastrowid
 
 
-def restschuld(con, schuld_id: int, tag, betrag, notiz="") -> int:
+def restschuld(con, schuld_id: int, tag, betrag, notiz="", art="saldo") -> int:
+    """Ereignis eines Darlehens: saldo (Stand laut Bank), auszahlung, sondertilgung, zinssatz (in %), rate."""
+    from .darlehen import EREIGNISARTEN
+    art = art or "saldo"
+    if art not in EREIGNISARTEN:
+        raise Eingabefehler(f"Art: erlaubt sind {', '.join(EREIGNISARTEN)}")
     tag, betrag = datum(tag), abs(zahl(betrag))
-    cur = con.execute("INSERT INTO restschuld (schuld_id, datum, betrag, notiz) VALUES (?, ?, ?, ?)",
-                      (schuld_id, tag, text_aus(betrag), _text(notiz)))
+    if art in ("auszahlung", "sondertilgung") and betrag == 0:
+        raise Eingabefehler("Betrag: muss größer als 0 sein")
+    if art == "zinssatz" and betrag > 30:
+        raise Eingabefehler("Zinssatz: bitte in Prozent angeben, z. B. 3,5")
+    cur = con.execute("INSERT INTO restschuld (schuld_id, datum, betrag, notiz, art) VALUES (?, ?, ?, ?, ?)",
+                      (schuld_id, tag, text_aus(betrag), _text(notiz), art))
     con.commit()
     return cur.lastrowid

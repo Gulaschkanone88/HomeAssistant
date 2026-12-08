@@ -104,10 +104,13 @@ def test_restschuld_wird_mit_rate_fortgeschrieben(con):
     assert b.schuld_stand(con, s, "2025-02-14") == 12000
     assert b.schuld_stand(con, s, "2025-02-15") == Decimal("11000.00")  # 12000 + 60 Zins - 1060
     assert b.schuld_stand(con, s, "2026-06-30") == 0  # nach 12 Raten getilgt, nie negativ
-    con.execute("INSERT INTO restschuld (schuld_id, datum, betrag) VALUES (1, '2025-03-01', '10500')")
-    assert b.schuld_stand(con, s, "2025-03-31") == 10500
-    assert b.schuld_stand(con, s, "2025-04-01") == Decimal("9492.50")
-    assert b.volle_monate("2025-01-31", "2025-02-28") == 0
+    # Saldoabgleich am 01.03.: Stand laut Bank, die bis dahin aufgelaufenen Zinsen bleiben
+    con.execute("INSERT INTO restschuld (schuld_id, datum, betrag, art) VALUES (1, '2025-03-01', '10500', 'saldo')")
+    assert b.schuld_stand(con, s, "2025-03-01") == 10500
+    assert b.schuld_stand(con, s, "2025-03-14") == 10500
+    # 16 Tage 6 % auf 11000 (29,33) + 14 Tage auf 10500 (24,50) = 53,83 Zinsen, 1006,17 Tilgung
+    assert b.schuld_stand(con, s, "2025-03-15") == Decimal("9493.83")
+    assert b.schuld_stand(con, s, "2025-03-15", mit_herkunft=True) == (Decimal("9493.83"), "2025-03-01")
 
 
 def test_vermoegen_nur_eigene_posten(con):

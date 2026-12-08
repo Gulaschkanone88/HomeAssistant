@@ -79,7 +79,11 @@ def test_ablauf_lesen_und_eintragen(client, api):
     status, v = api("get", "verlauf?bereich=quatsch")
     assert status == 400
     status, posten = api("get", "posten")
-    assert posten["schulden"][0]["eintraege"][0]["restschuld"] == 9000
+    ereignis = posten["schulden"][0]["ereignisse"][0]
+    assert ereignis["art"] == "saldo" and ereignis["betrag"] == 9000
+    status, plan = api("get", f"tilgungsplan?name={posten['schulden'][0]['name']}")
+    assert status == 200 and plan["heute"]["restschuld"] == posten["schulden"][0]["restschuld"]
+    assert plan["jahre"] and plan["buchungen"] is None
     assert api("get", "wertpapiere")[1]["wertpapiere"][0]["symbol"] == ""
 
 
@@ -131,3 +135,22 @@ def test_regelmaessig_ueber_api(api):
     assert status == 200 and antwort["posten"][0]["aktiv"] is False
     status, antwort = api("post", "regelmaessig/aendern", json={"posten": "Unbekannt", "betrag": "1"})
     assert status == 400
+
+
+def test_darlehen_ereignisse_ueber_api(client, api):
+    status, _ = api("post", "restschuld", json={"schuld": "Fehlt", "restschuld": 1})
+    assert status in (400, 404)
+    c = client
+    c.post("/schulden/neu", data={"csrf": c.csrf, "name": "Bau", "beginn": "2025-01-01", "ursprungsbetrag": "100000",
+                                  "zinssatz": "3", "rate": "1000", "aktiv": "1"})
+    status, a = api("post", "restschuld", json={"schuld": "Bau", "art": "sondertilgung", "datum": "2025-06-15",
+                                                "restschuld": 5000})
+    assert status == 201 and a["art"] == "sondertilgung"
+    status, a = api("post", "restschuld", json={"schuld": "Bau", "art": "quatsch", "restschuld": 1})
+    assert status == 400
+    status, a = api("post", "restschuld", json={"schuld": "Bau", "art": "zinssatz", "datum": "2026-01-01",
+                                                "restschuld": 4.1})
+    assert status == 201
+    status, plan = api("get", "tilgungsplan?name=Bau&jahr=2025")
+    assert any(b["text"].startswith("Sondertilgung") for b in plan["buchungen"])
+    assert plan["voraussichtlich_getilgt"] > "2030"

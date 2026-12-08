@@ -11,7 +11,7 @@ from decimal import Decimal
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request
 
 from . import berechnung as b
-from . import csvimport, db, diagramm, dienste, kurse, regelmaessig
+from . import csvimport, darlehen, db, diagramm, dienste, kurse, regelmaessig
 from .geld import Eingabefehler, NULL, datum, euro, text_aus, zahl
 
 bp = Blueprint("vermoegen", __name__)
@@ -763,17 +763,47 @@ def sachwert_loeschen(id_):
 
 # ---------------------------------------------------------------- Schulden
 
-SCHULD_FELDER = [
-    {"name": "name", "label": "Bezeichnung", "typ": "text", "pflicht": True},
-    {"name": "glaeubiger", "label": "Gläubiger", "typ": "text"},
-    {"name": "beginn", "label": "Beginn", "typ": "date", "pflicht": True},
-    {"name": "ursprungsbetrag", "label": "Ursprungsbetrag", "typ": "zahl", "pflicht": True},
-    {"name": "zinssatz", "label": "Sollzins in % p. a.", "typ": "zahl"},
-    {"name": "rate", "label": "Monatliche Rate (Zins und Tilgung)", "typ": "zahl",
-     "hilfe": "Mit Sollzins und Rate rechnet das Add-on die Restschuld monatlich fort, bis zum nächsten Eintrag."},
-    {"name": "notiz", "label": "Notiz", "typ": "textarea"},
-    {"name": "aktiv", "label": "Aktiv (in der Übersicht zeigen)", "typ": "checkbox", "vorgabe": True},
-]
+SCHULDKATEGORIEN = {"immobilie": "Immobiliendarlehen", "ratenkredit": "Ratenkredit", "privat": "Privatdarlehen",
+                     "dispo": "Dispo / Kreditrahmen", "sonstiges": "Sonstiges"}
+
+
+def schuld_felder() -> list[dict]:
+    sachwerte = {"": "– keiner –"}
+    sachwerte.update({str(x["id"]): x["name"] for x in con().execute(
+        "SELECT id, name FROM sachwert WHERE benutzer = ? ORDER BY name", (benutzer(),))})
+    return [
+        {"name": "name", "label": "Bezeichnung", "typ": "text", "pflicht": True},
+        {"name": "kategorie", "label": "Art", "typ": "select", "optionen": SCHULDKATEGORIEN, "vorgabe": "sonstiges"},
+        {"name": "glaeubiger", "label": "Gläubiger", "typ": "text"},
+        {"name": "vertragsnr", "label": "Vertragsnummer", "typ": "text"},
+        {"name": "beginn", "label": "Beginn (Vertrag oder erste Auszahlung)", "typ": "date", "pflicht": True},
+        {"name": "ursprungsbetrag", "label": "Darlehensbetrag", "typ": "zahl", "pflicht": True,
+         "hilfe": "Ohne Auszahlungen unter „Ereignisse“ gilt er als am Beginn voll ausgezahlt."},
+        {"name": "zinssatz", "label": "Sollzins in % p. a.", "typ": "zahl"},
+        {"name": "rate", "label": "Monatliche Rate (Zins und Tilgung)", "typ": "zahl",
+         "hilfe": "Leer bei Darlehen ohne feste Rate; dann zählen nur Ereignisse."},
+        {"name": "erste_rate", "label": "Erste volle Rate am", "typ": "date",
+         "hilfe": "Leer: einen Monat nach Beginn. Vorher werden nur Zinsen fällig (Bereitstellungsphase); "
+                  "der Tag im Monat ist der Zahltag."},
+        {"name": "zinsmethode", "label": "Zinsmethode", "typ": "select", "optionen": darlehen.ZINSMETHODEN,
+         "vorgabe": "30/360"},
+        {"name": "zins_fest_bis", "label": "Zinsbindung bis", "typ": "date"},
+        {"name": "sachwert_id", "label": "Finanziert / besichert", "typ": "select", "optionen": sachwerte,
+         "hilfe": "Zum Beispiel die Immobilie; dort erscheint das Darlehen und das Eigenkapital."},
+        {"name": "sicherheit", "label": "Sicherheit", "typ": "text",
+         "hilfe": "z. B. Grundschuld Abt. III Nr. 1, Abtretung Lebensversicherung"},
+        {"name": "sicherheit_betrag", "label": "Betrag der Sicherheit", "typ": "zahl"},
+        {"name": "notiz", "label": "Notiz", "typ": "textarea"},
+        {"name": "aktiv", "label": "Aktiv (in der Übersicht zeigen)", "typ": "checkbox", "vorgabe": True},
+    ]
+
+
+def _schuld_pruefen(werte: dict) -> dict:
+    sid = werte.get("sachwert_id")
+    werte["sachwert_id"] = eigen("sachwert", int(sid))["id"] if sid else None
+    werte["zinsmethode"] = werte.get("zinsmethode") or "30/360"
+    werte["kategorie"] = werte.get("kategorie") or "sonstiges"
+    return werte
 
 
 @bp.get("/schulden")
@@ -784,58 +814,59 @@ def schulden():
     schluessel, monate = zeitraum()
     aktive = [x for x, _ in zeilen if x["aktiv"]]
     bild = kategorie_diagramm(aktive, lambda x, d: b.schuld_stand(con(), x, d), lambda x: x["beginn"], monate)
-    return render_template("schulden.html", schulden=zeilen, summe=summe, diagramm=bild, zeitraum=schluessel)
+    return render_template("schulden.html", schulden=zeilen, summe=summe, diagramm=bild, zeitraum=schluessel,
+                           kategorien=SCHULDKATEGORIEN)
 
 
 @bp.route("/schulden/neu", methods=["GET", "POST"])
 def schuld_neu():
-    return bearbeiten("schuld", SCHULD_FELDER, "Neue Schuld", "schulden", nach_speichern=lambda i: f"schulden/{i}")
+    return bearbeiten("schuld", schuld_felder(), "Neues Darlehen / neue Schuld", "schulden",
+                      nach_speichern=lambda i: f"schulden/{i}", pruefen=_schuld_pruefen)
 
 
 @bp.route("/schulden/<int:id_>/bearbeiten", methods=["GET", "POST"])
 def schuld_bearbeiten(id_):
-    return bearbeiten("schuld", SCHULD_FELDER, "Schuld bearbeiten", f"schulden/{id_}", id_)
+    return bearbeiten("schuld", schuld_felder(), "Darlehen bearbeiten", f"schulden/{id_}", id_,
+                      pruefen=_schuld_pruefen)
 
 
 @bp.get("/schulden/<int:id_>")
 def schuld(id_):
     s = eigen("schuld", id_)
-    eintraege = con().execute("SELECT *, betrag AS wert FROM restschuld WHERE schuld_id = ? ORDER BY datum DESC, id DESC",
-                              (id_,)).fetchall()
-    stand, berechnet_ab = b.schuld_stand(con(), s, _heute(), mit_herkunft=True)
-    getilgt = zahl(s["ursprungsbetrag"]) - stand
-    schluessel, monate = zeitraum()
-    bild = diagramm.linie(b.schuld_verlauf(con(), s, monate), "Restschuld")
-    return render_template("verlauf.html", art="schuld", e=s, eintraege=eintraege, heute=_heute(), wert=stand,
-                           getilgt=getilgt, zinsen_monat=_zinsen_monat(s, stand), diagramm=bild, berechnet_ab=berechnet_ab,
-                           zeitraum=schluessel)
-
-
-def _zinsen_monat(s, stand: Decimal) -> Decimal | None:
-    if not s["zinssatz"]:
-        return None
-    return stand * zahl(s["zinssatz"]) / 100 / 12
+    heute = _heute()
+    ereignisse = con().execute("SELECT * FROM restschuld WHERE schuld_id = ? ORDER BY datum DESC, id DESC",
+                               (id_,)).fetchall()
+    zeilen = b.schuld_plan(con(), s)
+    k = darlehen.kennzahlen(s, zeilen, heute)
+    monatlich = darlehen.monatsweise(zeilen)
+    verlauf = [(s["beginn"], NULL)] + [(z.datum, max(z.stand, NULL)) for z in zeilen]
+    if verlauf[-1][0] < heute:
+        verlauf.append((heute, k.stand))
+    bild_stand = diagramm.linien([diagramm.Reihe("Restschuld", verlauf, "r5", flaeche=True)],
+                                 markierung=(heute, "heute"))
+    zahlungen = [(d, zi + t) for d, _, zi, t in monatlich]
+    bild_rate = diagramm.linien([diagramm.Reihe("Zahlung (Zins und Tilgung)", zahlungen, "r1"),
+                                 diagramm.Reihe("davon Zinsen", [(d, zi) for d, _, zi, _ in monatlich], "r4",
+                                                flaeche=True)], markierung=(heute, "heute"))
+    jahr = request.args.get("jahr", "")
+    details = [z for z in zeilen if z.datum[:4] == jahr] if jahr else []
+    sachwert = eigen("sachwert", s["sachwert_id"]) if s["sachwert_id"] else None
+    return render_template("darlehen.html", e=s, k=k, ereignisse=ereignisse, jahre=darlehen.jahresuebersicht(zeilen),
+                           details=details, jahr=jahr, heute=heute, bild_stand=bild_stand, bild_rate=bild_rate,
+                           arten=darlehen.EREIGNISARTEN, kategorien=SCHULDKATEGORIEN, methoden=darlehen.ZINSMETHODEN,
+                           sachwert=sachwert)
 
 
 @bp.post("/schulden/<int:id_>/eintrag")
 def restschuld_neu(id_):
     eigen("schuld", id_)
     try:
-        dienste.restschuld(con(), id_, feld("datum"), feld("betrag"), feld("notiz"))
+        dienste.restschuld(con(), id_, feld("datum"), feld("betrag"), feld("notiz"), feld("art") or "saldo")
     except Eingabefehler as e:
         flash(str(e), "fehler")
     else:
-        flash("Restschuld eingetragen.", "ok")
+        flash("Ereignis eingetragen.", "ok")
     return weiter(f"schulden/{id_}")
-
-@bp.post("/restschuld/<int:id_>/loeschen")
-def restschuld_loeschen(id_):
-    e = zeile_oder_404("SELECT r.schuld_id FROM restschuld r JOIN schuld s ON s.id = r.schuld_id "
-                       "WHERE r.id = ? AND s.benutzer = ?", id_, benutzer())
-    con().execute("DELETE FROM restschuld WHERE id = ?", (id_,))
-    con().commit()
-    flash("Eintrag gelöscht.", "ok")
-    return weiter(f"schulden/{e['schuld_id']}")
 
 
 @bp.post("/schulden/<int:id_>/loeschen")

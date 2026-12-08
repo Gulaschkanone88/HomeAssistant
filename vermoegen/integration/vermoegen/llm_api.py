@@ -239,16 +239,33 @@ class RestschuldEintragen(_Werkzeug):
     schreibend = True
     name = "vermoegen_restschuld_eintragen"
     description = (
-        "Trägt die Restschuld eines Kredits laut Kontoauszug ein. Ab diesem Stand rechnet das Add-on mit Rate und "
-        "Zins weiter."
+        "Trägt ein Ereignis eines Darlehens ein. Vorgabe ist der Saldoabgleich: Restschuld laut Kontoauszug, ab "
+        "der das Add-on taggenau mit Zins und Rate weiterrechnet. Weitere Arten: auszahlung (Teilauszahlung in der "
+        "Bauphase), sondertilgung, zinssatz (neuer Sollzins in Prozent, etwa nach Ende der Zinsbindung) und rate "
+        "(neue monatliche Rate)."
     )
     parameters = vol.Schema({
         vol.Required("schuld", description="Name oder Nummer der Schuld"): str,
+        vol.Optional("art", description="Art des Ereignisses, Vorgabe saldo"): vol.In(
+            ["saldo", "auszahlung", "sondertilgung", "zinssatz", "rate"]),
         vol.Optional("datum", description=_DATUM + "; leer = heute"): str,
-        vol.Required("restschuld", description="Restschuld in EUR"): _BETRAG,
+        vol.Required("restschuld", description="Betrag in EUR (bei art=zinssatz der Satz in Prozent)"): _BETRAG,
         vol.Optional("notiz"): str,
     })
 
+
+class Tilgungsplan(_Werkzeug):
+    pfad = "tilgungsplan"
+    name = "vermoegen_tilgungsplan"
+    description = (
+        "Tilgungsplan eines Darlehens: Restschuld heute, aktuelle Rate und Zinssatz, voraussichtliches Ende, "
+        "Zinsen bisher und noch offen, Restschuld am Ende der Zinsbindung, die Ereignisse und je Jahr Zinsen, "
+        "Tilgung und Stand. Mit jahr kommen die einzelnen Buchungen dieses Jahres dazu."
+    )
+    parameters = vol.Schema({
+        vol.Required("name", description="Name oder Nummer der Schuld"): str,
+        vol.Optional("jahr", description="Jahr (JJJJ) für die Einzelbuchungen"): vol.All(int, vol.Range(1950, 2150)),
+    })
 
 
 # ---------------------------------------------------------------- Regelmäßige Einnahmen und Ausgaben
@@ -338,7 +355,7 @@ class VermoegenLLMAPI(llm.API):
             tools=[
                 Uebersicht(c), Konto(c), Depot(c), Wertpapiere(c), Posten(c), Verlauf(c),
                 UmsatzEintragen(c), SaldoAbgleichen(c), TransaktionEintragen(c), KursEintragen(c),
-                BewertungEintragen(c), RestschuldEintragen(c),
+                BewertungEintragen(c), RestschuldEintragen(c), Tilgungsplan(c),
                 Regelmaessig(c), RegelmaessigAnlegen(c), RegelmaessigAendern(c),
             ],
         )

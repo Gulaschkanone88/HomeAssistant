@@ -15,7 +15,7 @@ from decimal import Decimal
 
 from flask import Blueprint, abort, current_app, g, jsonify, request
 
-from . import BENUTZER_ID, __version__, berechnung as b, dienste, regelmaessig
+from . import BENUTZER_ID, __version__, berechnung as b, darlehen, dienste, regelmaessig
 from .geld import Eingabefehler, datum
 from .views import (KONTOARTEN, SACHWERTKATEGORIEN, TRANSAKTIONSARTEN, WERTPAPIERARTEN, con)
 
@@ -204,16 +204,25 @@ def posten():
     schulden = []
     for s in con().execute("SELECT * FROM schuld WHERE benutzer = ? ORDER BY aktiv DESC, name", (g.benutzer,)):
         stand, berechnet_ab = b.schuld_stand(con(), s, b.heute(), mit_herkunft=True)
-        schulden.append({"id": s["id"], "name": s["name"], "aktiv": bool(s["aktiv"]), "glaeubiger": s["glaeubiger"],
-                         "beginn": s["beginn"], "ursprungsbetrag": zahl_aus(s["ursprungsbetrag"]),
-                         "zinssatz": float(s["zinssatz"]) if s["zinssatz"] else None,
-                         "rate": zahl_aus(s["rate"]) if s["rate"] else None, "restschuld": zahl_aus(stand),
-                         "berechnet_ab": berechnet_ab,
-                         "eintraege": [{"datum": x["datum"], "restschuld": zahl_aus(x["betrag"]), "notiz": x["notiz"]}
-                                       for x in con().execute("SELECT * FROM restschuld WHERE schuld_id = ? "
-                                                              "ORDER BY datum DESC LIMIT 20", (s["id"],))]})
+        d = _schuld_daten(s, stand, berechnet_ab)
+        d["ereignisse"] = [{"datum": x["datum"], "art": x["art"], "betrag": zahl_aus(x["betrag"]), "notiz": x["notiz"]}
+                           for x in con().execute("SELECT * FROM restschuld WHERE schuld_id = ? "
+                                                  "ORDER BY datum DESC, id DESC LIMIT 30", (s["id"],))]
+        schulden.append(d)
     return jsonify(sachwerte=sachwerte, schulden=schulden,
-                   hinweis="berechnet_ab: Restschuld aus Rate und Zins fortgeschrieben ab diesem Stand.")
+                   hinweis="berechnet_ab: Restschuld ab diesem Saldoabgleich taggenau berechnet. Tilgungsplan: vermoegen_tilgungsplan.")
+
+
+
+def _schuld_daten(s, stand, berechnet_ab) -> dict:
+    return {"id": s["id"], "name": s["name"], "aktiv": bool(s["aktiv"]), "art": s["kategorie"],
+            "glaeubiger": s["glaeubiger"], "vertragsnr": s["vertragsnr"], "beginn": s["beginn"],
+            "darlehensbetrag": zahl_aus(s["ursprungsbetrag"]),
+            "zinssatz": float(s["zinssatz"]) if s["zinssatz"] else None,
+            "rate": zahl_aus(s["rate"]) if s["rate"] else None, "erste_rate": s["erste_rate"] or None,
+            "zinsmethode": s["zinsmethode"], "zins_fest_bis": s["zins_fest_bis"] or None,
+            "sachwert_id": s["sachwert_id"], "sicherheit": s["sicherheit"] or None,
+            "restschuld": zahl_aus(stand), "berechnet_ab": berechnet_ab}
 
 
 @api.get("/verlauf")
@@ -318,8 +327,34 @@ def bewertung():
 def restschuld():
     daten = _daten()
     s = dienste.finden(con(), "schuld", daten.get("schuld"), "Schuld", benutzer=g.benutzer)
-    dienste.restschuld(con(), s["id"], daten.get("datum") or b.heute(), daten.get("restschuld"), daten.get("notiz") or "")
-    return jsonify(gespeichert=True, schuld=s["name"], restschuld_heute=zahl_aus(b.schuld_stand(con(), s, b.heute()))), 201
+    betrag = daten.get("restschuld", daten.get("betrag"))
+    dienste.restschuld(con(), s["id"], daten.get("datum") or b.heute(), betrag, daten.get("notiz") or "",
+                       daten.get("art") or "saldo")
+    return jsonify(gespeichert=True, schuld=s["name"], art=daten.get("art") or "saldo",
+                   restschuld_heute=zahl_aus(b.schuld_stand(con(), s, b.heute()))), 201
+
+
+@api.get("/tilgungsplan")
+def tilgungsplan():
+    s = dienste.finden(con(), "schuld", request.args.get("name"), "Schuld", benutzer=g.benutzer)
+    zeilen = b.schuld_plan(con(), s)
+    heute = b.heute()
+    k = darlehen.kennzahlen(s, zeilen, heute)
+    jahr = request.args.get("jahr", "")
+    return jsonify(
+        schuld=_schuld_daten(s, k.stand, k.berechnet_ab),
+        heute={"restschuld": zahl_aus(k.stand), "rate": zahl_aus(k.rate), "zinssatz": float(k.zinssatz),
+               "ausgezahlt": zahl_aus(k.ausgezahlt), "zinsen_bisher": zahl_aus(k.zinsen_bisher),
+               "zinsen_noch": zahl_aus(k.zinsen_rest), f"zinsen_{heute[:4]}": zahl_aus(k.zinsen_jahr),
+               f"tilgung_{heute[:4]}": zahl_aus(k.tilgung_jahr)},
+        voraussichtlich_getilgt=k.ende,
+        restschuld_ende_zinsbindung=zahl_aus(k.stand_zinsbindung) if k.stand_zinsbindung is not None else None,
+        jahre=[{k2: (zahl_aus(v) if k2 != "jahr" else v) for k2, v in j.items()} for j in darlehen.jahresuebersicht(zeilen)],
+        buchungen=[{"datum": z.datum, "text": z.text, "zinssatz": float(z.zinssatz), "zinsen": zahl_aus(z.zins),
+                    "tilgung": zahl_aus(z.tilgung), "zahlung": zahl_aus(z.zahlung), "stand": zahl_aus(z.stand)}
+                   for z in zeilen if z.datum[:4] == str(jahr)] if jahr else None,
+        hinweis="Zinsen taggenau nach Zinsmethode, Rate am Zahltag; nach dem letzten Saldoabgleich berechnet.",
+    )
 
 
 # ---------------------------------------------------------------- Regelmäßige Einnahmen und Ausgaben

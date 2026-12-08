@@ -52,7 +52,7 @@ def test_ablauf(client):
          ursprungsbetrag="12000", zinssatz="4,9", rate="250", aktiv="1")
     post(client, "/schulden/1/eintrag", datum="2025-02-01", betrag="11500")
     seite = client.get("/schulden/1").get_data(as_text=True)
-    assert "11.500,00 €" in seite and "Berechnet aus Rate und Zins ab dem Stand vom 01.02.2025" in seite
+    assert "11.500,00 €" in seite and "ab dem Stand vom 01.02.2025 berechnet" in seite
 
     from app import berechnung, db
     con = db.verbinden(client.application.config["DB_PFAD"])

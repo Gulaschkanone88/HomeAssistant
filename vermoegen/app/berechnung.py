@@ -145,38 +145,34 @@ def sachwert_wert(con, sachwert_id: int, stichtag: str) -> Decimal:
     return zahl(zeile["wert"]) if zeile else NULL
 
 
-def volle_monate(von: str, bis: str) -> int:
-    monate = (int(bis[:4]) - int(von[:4])) * 12 + int(bis[5:7]) - int(von[5:7])
-    if int(bis[8:10]) < int(von[8:10]):
-        monate -= 1
-    return max(monate, 0)
+def schuld_ereignisse(con, schuld_id: int) -> list[dict]:
+    return [dict(r) for r in con.execute(
+        "SELECT id, datum, art, betrag, notiz FROM restschuld WHERE schuld_id = ? ORDER BY datum, id", (schuld_id,))]
+
+
+def schuld_plan(con, schuld, bis: str | None = None):
+    from . import darlehen
+    return darlehen.plan(schuld, schuld_ereignisse(con, schuld["id"]), bis)
 
 
 def schuld_stand(con, schuld, stichtag: str, *, mit_herkunft=False):
-    """Restschuld zum Stichtag.
+    """Restschuld zum Stichtag aus dem Tilgungsplan (siehe darlehen.py).
 
-    Ausgangspunkt ist der letzte Eintrag bis zum Stichtag, sonst der Ursprungsbetrag zu Beginn. Sind Sollzins
-    und Rate hinterlegt, wird ab dort je vollem Monat wie bei einem Annuitätendarlehen fortgeschrieben:
-    Zinsen auf die Restschuld kommen dazu, die Rate geht ab. Der nächste echte Eintrag ersetzt die Rechnung.
+    Ereignisse (Auszahlung, Sondertilgung, Zinsänderung, neue Rate, Saldoabgleich) fließen taggenau ein; ein
+    Saldoabgleich setzt den Stand neu. Mit mit_herkunft kommt das Datum des letzten Saldoabgleichs mit, ab dem
+    gerechnet wird (None, wenn der Stand an dem Tag genau bekannt ist).
     """
+    from . import darlehen
     if stichtag < schuld["beginn"]:
         return (NULL, None) if mit_herkunft else NULL
-    zeile = con.execute(
-        "SELECT betrag, datum FROM restschuld WHERE schuld_id = ? AND datum <= ? ORDER BY datum DESC, id DESC LIMIT 1",
-        (schuld["id"], stichtag),
-    ).fetchone()
-    stand, ab = (zahl(zeile["betrag"]), zeile["datum"]) if zeile else (zahl(schuld["ursprungsbetrag"]), schuld["beginn"])
-    berechnet = False
-    zins = zahl(schuld["zinssatz"], leer_ist_null=True)
-    rate = zahl(schuld["rate"], leer_ist_null=True)
-    if rate > 0:
-        for _ in range(volle_monate(ab, stichtag)):
-            if stand <= 0:
-                break
-            stand = max(stand * (1 + zins / 1200) - rate, NULL)
-            berechnet = True
-    stand = stand.quantize(Decimal("0.01"))
-    return (stand, ab if berechnet else None) if mit_herkunft else stand
+    zeilen = schuld_plan(con, schuld)  # bis zur Tilgung, zwischengespeichert
+    stand = darlehen.stand_am(zeilen, stichtag)
+    if not mit_herkunft:
+        return stand
+    letzte = [z for z in zeilen if z.datum <= stichtag]
+    ab = next((z.datum for z in reversed(letzte) if z.art == "saldo"), schuld["beginn"])
+    berechnet = any(z.art in ("zahlung", "zinsen") and z.datum > ab for z in letzte)
+    return stand, ab if berechnet else None
 
 
 # ---------------------------------------------------------------- Gesamt
@@ -310,7 +306,10 @@ def sachwert_verlauf(con, sachwert_id: int, monate, bis=None):
 
 def schuld_verlauf(con, schuld, monate, bis=None):
     bis = bis or heute()
-    return [(d, schuld_stand(con, schuld, d)) for d in stichtage(schuld["beginn"], bis, monate)]
+    from . import darlehen
+    zeilen = schuld_plan(con, schuld)
+    return [(d, darlehen.stand_am(zeilen, d) if d >= schuld["beginn"] else NULL)
+            for d in stichtage(schuld["beginn"], bis, monate)]
 
 
 def kurs_verlauf(con, wertpapier_id: int, monate, bis=None):

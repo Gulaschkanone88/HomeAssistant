@@ -46,7 +46,7 @@ async def test_llm_api_registriert_und_wieder_entfernt(hass: HomeAssistant, verb
     assert DOMAIN in {api.id for api in llm.async_get_apis(hass)}
     instanz = await llm.async_get_api(hass, DOMAIN, _kontext("u1"))
     namen = {t.name for t in instanz.tools}
-    assert len(namen) == 15
+    assert len(namen) == 16
     assert {"vermoegen_uebersicht", "vermoegen_regelmaessig", "vermoegen_regelmaessig_anlegen",
             "vermoegen_regelmaessig_aendern", "vermoegen_umsatz_eintragen"} <= namen
     assert "angemeldeten Home-Assistant-Benutzers" in instanz.api_prompt

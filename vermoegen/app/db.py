@@ -4,7 +4,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS konto (
@@ -41,7 +41,9 @@ CREATE TABLE IF NOT EXISTS depot (
     institut TEXT NOT NULL DEFAULT '',
     notiz TEXT NOT NULL DEFAULT '',
     aktiv INTEGER NOT NULL DEFAULT 1,
-    csv_vorlage TEXT NOT NULL DEFAULT ''
+    csv_vorlage TEXT NOT NULL DEFAULT '',
+    depotnummer TEXT NOT NULL DEFAULT '',
+    konto_id INTEGER REFERENCES konto(id) ON DELETE SET NULL
 );
 CREATE TABLE IF NOT EXISTS wertpapier (
     id INTEGER PRIMARY KEY,
@@ -85,7 +87,14 @@ CREATE TABLE IF NOT EXISTS sachwert (
     name TEXT NOT NULL,
     kategorie TEXT NOT NULL DEFAULT 'sonstiges',
     notiz TEXT NOT NULL DEFAULT '',
-    aktiv INTEGER NOT NULL DEFAULT 1
+    aktiv INTEGER NOT NULL DEFAULT 1,
+    anschaffung_datum TEXT NOT NULL DEFAULT '',
+    anschaffung_preis TEXT NOT NULL DEFAULT '',
+    nutzung TEXT NOT NULL DEFAULT '',
+    adresse TEXT NOT NULL DEFAULT '',
+    grundbuch TEXT NOT NULL DEFAULT '',
+    abteilung2 TEXT NOT NULL DEFAULT '',
+    abteilung3 TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS bewertung (
     id INTEGER PRIMARY KEY,
@@ -105,14 +114,25 @@ CREATE TABLE IF NOT EXISTS schuld (
     rate TEXT NOT NULL DEFAULT '',
     beginn TEXT NOT NULL,
     notiz TEXT NOT NULL DEFAULT '',
-    aktiv INTEGER NOT NULL DEFAULT 1
+    aktiv INTEGER NOT NULL DEFAULT 1,
+    kategorie TEXT NOT NULL DEFAULT 'sonstiges',
+    vertragsnr TEXT NOT NULL DEFAULT '',
+    erste_rate TEXT NOT NULL DEFAULT '',
+    zins_fest_bis TEXT NOT NULL DEFAULT '',
+    zinsmethode TEXT NOT NULL DEFAULT '30/360',
+    sachwert_id INTEGER REFERENCES sachwert(id) ON DELETE SET NULL,
+    sicherheit TEXT NOT NULL DEFAULT '',
+    sicherheit_betrag TEXT NOT NULL DEFAULT ''
 );
+-- Ereignisse eines Darlehens; "restschuld" heißt so aus Version 0.1, als es nur Saldoabgleiche gab.
+-- art: saldo (Stand laut Bank), auszahlung, sondertilgung, zinssatz (betrag = neuer Satz in %), rate (neue Rate)
 CREATE TABLE IF NOT EXISTS restschuld (
     id INTEGER PRIMARY KEY,
     schuld_id INTEGER NOT NULL REFERENCES schuld(id) ON DELETE CASCADE,
     datum TEXT NOT NULL,
     betrag TEXT NOT NULL,
-    notiz TEXT NOT NULL DEFAULT ''
+    notiz TEXT NOT NULL DEFAULT '',
+    art TEXT NOT NULL DEFAULT 'saldo'
 );
 
 CREATE TABLE IF NOT EXISTS wiederkehrend (
@@ -127,7 +147,9 @@ CREATE TABLE IF NOT EXISTS wiederkehrend (
     konto_id INTEGER REFERENCES konto(id) ON DELETE SET NULL,
     kategorie TEXT NOT NULL DEFAULT 'sonstiges',
     notiz TEXT NOT NULL DEFAULT '',
-    aktiv INTEGER NOT NULL DEFAULT 1
+    aktiv INTEGER NOT NULL DEFAULT 1,
+    variabel INTEGER NOT NULL DEFAULT 0,
+    sachwert_id INTEGER REFERENCES sachwert(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS einstellung (
@@ -158,6 +180,18 @@ MIGRATIONEN = {
     2: [("wertpapier", "letzter_abruf", "TEXT NOT NULL DEFAULT ''")],
     3: [(t, "benutzer", "TEXT NOT NULL DEFAULT ''") for t in ("konto", "depot", "sachwert", "schuld")]
        + [("wertpapier", "angelegt_von", "TEXT NOT NULL DEFAULT ''")],
+    4: [("depot", "depotnummer", "TEXT NOT NULL DEFAULT ''"),
+        ("depot", "konto_id", "INTEGER REFERENCES konto(id) ON DELETE SET NULL")]
+       + [("sachwert", s, "TEXT NOT NULL DEFAULT ''") for s in (
+           "anschaffung_datum", "anschaffung_preis", "nutzung", "adresse", "grundbuch", "abteilung2", "abteilung3")]
+       + [("schuld", "kategorie", "TEXT NOT NULL DEFAULT 'sonstiges'"), ("schuld", "vertragsnr", "TEXT NOT NULL DEFAULT ''"),
+          ("schuld", "erste_rate", "TEXT NOT NULL DEFAULT ''"), ("schuld", "zins_fest_bis", "TEXT NOT NULL DEFAULT ''"),
+          ("schuld", "zinsmethode", "TEXT NOT NULL DEFAULT '30/360'"),
+          ("schuld", "sachwert_id", "INTEGER REFERENCES sachwert(id) ON DELETE SET NULL"),
+          ("schuld", "sicherheit", "TEXT NOT NULL DEFAULT ''"), ("schuld", "sicherheit_betrag", "TEXT NOT NULL DEFAULT ''"),
+          ("restschuld", "art", "TEXT NOT NULL DEFAULT 'saldo'"),
+          ("wiederkehrend", "variabel", "INTEGER NOT NULL DEFAULT 0"),
+          ("wiederkehrend", "sachwert_id", "INTEGER REFERENCES sachwert(id) ON DELETE SET NULL")],
 }
 
 # Indizes erst nach den Migrationen, weil sie Spalten aus späteren Versionen brauchen
