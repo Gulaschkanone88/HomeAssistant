@@ -1,0 +1,14 @@
+{
+  "domain": "vermoegen",
+  "name": "Vermögen",
+  "codeowners": ["@Gulaschkanone88"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/Gulaschkanone88/HomeAssistant/tree/main/vermoegen",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Gulaschkanone88/HomeAssistant/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "2026.50.1"
+}

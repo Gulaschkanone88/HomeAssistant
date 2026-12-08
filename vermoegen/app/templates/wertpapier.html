@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "makros.html" import eingabe, csrf_feld, loeschen, diagramm_block with context %}
+{% block titel %}{{ w.name }} – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile"><h1>{{ w.name }}</h1>{{ loeschen('wertpapiere/' ~ w.id ~ '/loeschen', 'Wertpapier löschen?', 'Wertpapier löschen') }}</div>
+<p class="leise">ISIN {{ w.isin }}{% if w.symbol %} · Symbol {{ w.symbol }}{% endif %}{% if w.letzter_abruf %} · letzter Abruf {{ w.letzter_abruf[:16]|replace('T', ' ') }}{% endif %}</p>
+{% if w.letzter_abruf_fehler %}<p class="meldung fehler">{{ w.letzter_abruf_fehler }}</p>{% endif %}
+<form method="post" action="wertpapiere/{{ w.id }}/abrufen" class="inline">{{ csrf_feld() }}<button class="zweit">Kurse jetzt abrufen</button></form>
+{{ diagramm_block("Kursverlauf", diagramm, zeitraum) }}
+
+<section class="spalten">
+  <form method="post" class="karte">
+    <h2>Stammdaten</h2>{{ csrf_feld() }}
+    {% for f in felder %}{{ eingabe(f) }}{% endfor %}
+    <button>Speichern</button>
+  </form>
+  <div>
+    <form method="post" action="wertpapiere/{{ w.id }}/kurs" class="karte">
+      <h2>Kurs eintragen</h2>{{ csrf_feld() }}
+      <label><span>Datum</span><input type="date" name="datum" value="{{ heute }}" required></label>
+      <label><span>Kurs in EUR</span><input name="kurs" inputmode="decimal" required></label>
+      <button>Eintragen</button>
+    </form>
+    <h2>Kurse</h2>
+    <table>
+      {% for k in kurse %}<tr><td>{{ k.datum|datum }}</td><td class="zahl">{{ k.kurs|euro }}</td><td class="leise">{{ k.quelle }}</td>
+        <td>{{ loeschen('wertpapiere/' ~ w.id ~ '/kurs/' ~ k.datum ~ '/loeschen', 'Kurs löschen?', '×') }}</td></tr>
+      {% else %}<tr><td class="leise">Noch keine Kurse.</td></tr>{% endfor %}
+    </table>
+  </div>
+</section>
+{% endblock %}

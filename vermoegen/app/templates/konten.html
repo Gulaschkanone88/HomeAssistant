@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "makros.html" import betrag, diagramm_block with context %}
+{% block titel %}Konten – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile"><h1>Konten</h1><a class="knopf" href="konten/neu">Neues Konto</a></div>
+{{ diagramm_block("Verlauf", diagramm, zeitraum) }}
+<table>
+  <thead><tr><th>Name</th><th>Art</th><th>Bank</th><th class="zahl">Saldo heute</th></tr></thead>
+  {% for k, saldo in konten %}
+  <tr class="{{ 'inaktiv' if not k.aktiv }}">
+    <td><a href="konten/{{ k.id }}">{{ k.name }}</a></td><td>{{ kontoarten.get(k.art, k.art) }}</td><td>{{ k.institut }}</td>
+    <td class="zahl">{% if saldo is none %}<span class="leise">ab {{ k.anfangsdatum|datum }}</span>{% else %}{{ betrag(saldo) }}{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="4" class="leise">Noch keine Konten angelegt.</td></tr>{% endfor %}
+  <tr class="summe"><td colspan="3">Summe aktiver Konten</td><td class="zahl">{{ betrag(summe) }}</td></tr>
+</table>
+{% endblock %}

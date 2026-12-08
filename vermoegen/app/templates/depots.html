@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% from "makros.html" import betrag, diagramm_block with context %}
+{% block titel %}Depots – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile"><h1>Depots</h1><a class="knopf" href="depots/neu">Neues Depot</a></div>
+{{ diagramm_block("Verlauf Marktwert", diagramm, zeitraum) }}
+<table>
+  <thead><tr><th>Name</th><th>Bank / Broker</th><th class="zahl">Wertpapiere</th><th class="zahl">Cash</th><th class="zahl">Gesamt</th></tr></thead>
+  {% for d, wert in depots %}
+  <tr class="{{ 'inaktiv' if not d.aktiv }}"><td><a href="depots/{{ d.id }}">{{ d.name }}</a></td><td>{{ d.institut }}{% if d.depotnummer %}<br><small>{{ d.depotnummer }}</small>{% endif %}</td><td class="zahl">{{ betrag(wert) }}</td>
+    {% set c = cash[d.id] %}<td class="zahl">{{ betrag(c[1]) if c }}</td><td class="zahl">{{ betrag(wert + c[1]) if c else betrag(wert) }}</td></tr>
+  {% else %}<tr><td colspan="5" class="leise">Noch keine Depots angelegt.</td></tr>{% endfor %}
+  <tr class="summe"><td colspan="2">Summe aktiver Depots</td><td class="zahl">{{ betrag(summe) }}</td><td colspan="2" class="leise">Cash zählt im Vermögen beim Konto</td></tr>
+</table>
+<p class="leise">Das Verrechnungskonto als normales Konto anlegen und im Depot auswählen.</p>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block titel %}Verträge – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile"><h1>Verträge</h1>
+  <div><a class="knopf zweit" href="freistellung">Freistellungsaufträge</a> <a class="knopf" href="vertraege/neu">Neuer Vertrag</a></div></div>
+<div class="zeitraum"><a href="vertraege" class="{{ 'aktiv' if not alle }}">aktive Verträge</a><a href="vertraege?alle=1" class="{{ 'aktiv' if alle }}">alle Verträge</a></div>
+
+<section class="kacheln">
+  <div class="kachel"><span>Beiträge im Jahr</span><strong class="neg">{{ beitraege|euro }}</strong><small>mtl. {{ (beitraege / 12)|euro }}</small></div>
+  {% if versicherungen %}<div class="kachel"><span>davon Versicherungen</span><strong class="neg">{{ versicherungen|euro }}</strong><small>mtl. {{ (versicherungen / 12)|euro }}</small></div>{% endif %}
+</section>
+
+<div class="breit"><table class="bilanz">
+  <thead><tr><th>Bezeichnung</th><th>Vertragspartner</th><th>Nummer</th><th>Beginn</th><th>Ende</th><th>gekündigt zum</th><th class="zahl">Jahresbeitrag</th></tr></thead>
+  {% for titel, zeilen in gruppen %}
+  <tr class="gruppe"><td colspan="7">{{ titel }}</td></tr>
+  {% for z in zeilen %}
+  <tr class="{{ 'inaktiv' if z.status in ('erloschen', 'abgelaufen') }}">
+    <td class="eingerueckt"><a href="{{ z.link }}">{{ z.name }}</a>{% if z.status and z.status != 'aktiv' %} <span class="marke">{{ z.status }}</span>{% endif %}
+      {% if z.versicherungssumme or z.selbstbeteiligung %}<br><small>{% if z.versicherungssumme %}Summe {{ z.versicherungssumme|euro }}{% endif %}{% if z.selbstbeteiligung %} · SB {{ z.selbstbeteiligung|euro }}{% endif %}</small>{% endif %}</td>
+    <td>{{ z.partner or '' }}</td><td class="leise">{{ z.nr or '' }}</td>
+    <td>{{ z.beginn|datum if z.beginn }}</td><td>{{ z.ende|datum if z.ende }}</td><td>{{ z.gekuendigt_zum|datum if z.gekuendigt_zum }}</td>
+    <td class="zahl">{{ z.jahresbeitrag|euro if z.jahresbeitrag }}</td>
+  </tr>
+  {% endfor %}
+  {% else %}<tr><td colspan="7" class="leise">Noch keine Verträge.</td></tr>{% endfor %}
+</table></div>
+<p class="leise">Konten, Depots, Beteiligungen und Darlehen stehen hier nur zur Übersicht und werden dort gepflegt.
+  Beiträge laufender Verträge erscheinen automatisch unter „Regelmäßig“ als Ausgabe.</p>
+{% endblock %}

@@ -1,0 +1,16 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Vermögen",
+        "description": "Verbindet Home Assistant mit dem Add-on Vermögen. Danach stehen die Werkzeuge in Assist und in der MCP-Server-Integration als Schnittstelle „Vermögen“ zur Auswahl."
+      }
+    },
+    "error": {
+      "nicht_erreichbar": "Das Add-on Vermögen ist nicht erreichbar. Läuft es, und wurde Home Assistant nach der Installation neu gestartet?"
+    },
+    "abort": {
+      "already_configured": "Vermögen ist bereits eingerichtet."
+    }
+  }
+}

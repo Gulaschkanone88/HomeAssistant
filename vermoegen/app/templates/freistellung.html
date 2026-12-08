@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "makros.html" import betrag %}
+{% block titel %}Freistellungsaufträge – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile"><h1>Freistellungsaufträge</h1><a class="knopf" href="freistellung/neu">Neuer Auftrag</a></div>
+<p class="leise">Sparer-Pauschbetrag seit 2023: {{ pauschbetrag.einzeln|euro }} je Person, {{ pauschbetrag.gemeinsam|euro }}
+  für Ehe- und Lebenspartner mit gemeinsamem Auftrag (§ 20 Abs. 9 EStG). Bis 2022 waren es 801 € bzw. 1.602 €.</p>
+
+<table>
+  <thead><tr><th>Name</th><th>Bank</th><th class="zahl">Betrag</th><th>gültig ab</th><th>gültig bis</th></tr></thead>
+  {% for z in zeilen %}
+  <tr class="{{ 'inaktiv' if z.gueltig_ab > heute or (z.gueltig_bis and z.gueltig_bis < heute) }}">
+    <td><a href="freistellung/{{ z.id }}">{{ z.inhaber }}</a>{% if z.gemeinsam %} <span class="marke">gemeinsam</span>{% endif %}</td>
+    <td>{{ z.institut }}</td><td class="zahl">{{ z.betrag|euro }}</td><td>{{ z.gueltig_ab|datum }}</td><td>{{ z.gueltig_bis|datum if z.gueltig_bis }}</td></tr>
+  {% else %}<tr><td colspan="5" class="leise">Noch keine Freistellungsaufträge.</td></tr>{% endfor %}
+</table>
+
+{% if je_person %}
+<section class="spalten">
+  <div>
+    <h2>Summe je Person (heute gültig)</h2>
+    <table>
+      <thead><tr><th>Name</th><th class="zahl">Summe</th><th class="zahl">Höchstbetrag</th><th class="zahl">noch frei</th></tr></thead>
+      {% for name, p in je_person.items() %}
+      <tr><td>{{ name }}</td><td class="zahl">{{ p.summe|euro }}</td><td class="zahl">{{ p.hoechst|euro }}</td>
+        <td class="zahl">{{ betrag(p.frei) }}</td></tr>
+      {% if p.frei < 0 %}<tr><td colspan="4" class="meldung fehler">Die Aufträge übersteigen den Pauschbetrag um {{ (-p.frei)|euro }}. Das ist nicht zulässig; bitte bei einer Bank kürzen.</td></tr>{% endif %}
+      {% endfor %}
+    </table>
+  </div>
+  <div>
+    <h2>Ausgeschöpft {{ jahr }} (laut erfassten Transaktionen)</h2>
+    <table>
+      <thead><tr><th>Bank</th><th class="zahl">Auftrag</th><th class="zahl">Erträge</th><th class="zahl">Rest</th></tr></thead>
+      {% for z, e in verbrauch %}
+      <tr><td>{{ z.institut }}</td><td class="zahl">{{ z.betrag|euro }}</td><td class="zahl">{{ e|euro }}</td>
+        <td class="zahl">{{ betrag(z.betrag|dez - e) }}</td></tr>
+      {% endfor %}
+    </table>
+    <p class="leise">Dividenden brutto und realisierte Kursgewinne der Depots, deren Bank zum Auftrag passt. Zinsen auf
+      Konten, Verlustverrechnung und die Teilfreistellung bei Fonds kennt das Add-on nicht; maßgeblich ist die
+      Steuerbescheinigung der Bank.</p>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

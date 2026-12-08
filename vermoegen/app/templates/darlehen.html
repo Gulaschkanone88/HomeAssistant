@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "makros.html" import csrf_feld, loeschen with context %}
+{% block titel %}{{ e.name }} – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile">
+  <h1>{{ e.name }}</h1>
+  <div><a class="knopf zweit" href="schulden/{{ e.id }}/bearbeiten">Bearbeiten</a>
+  {{ loeschen('schulden/' ~ e.id ~ '/loeschen', '„' ~ e.name ~ '“ mit allen Ereignissen löschen?', 'Löschen') }}</div>
+</div>
+<p class="leise">{{ kategorien.get(e.kategorie, e.kategorie) }}{% if e.glaeubiger %} · {{ e.glaeubiger }}{% endif %}
+  {% if e.vertragsnr %} · Nr. {{ e.vertragsnr }}{% endif %} · seit {{ e.beginn|datum }}
+  · Darlehensbetrag {{ e.ursprungsbetrag|euro }} · Zinsmethode {{ e.zinsmethode or '30/360' }}
+  {% if sachwert %} · für <a href="sachwerte/{{ sachwert.id }}">{{ sachwert.name }}</a>{% endif %}
+  {% if not e.aktiv %} · inaktiv{% endif %}</p>
+
+<section class="kacheln">
+  <div class="kachel"><small>Restschuld heute</small><strong class="neg">{{ k.stand|euro }}</strong></div>
+  <div class="kachel"><small>Rate / Sollzins</small><strong>{{ k.rate|euro if k.rate else '–' }}</strong><small>{{ k.zinssatz|eingabe }} %</small></div>
+  <div class="kachel"><small>Voraussichtlich getilgt</small><strong>{{ k.ende|datum if k.ende else '–' }}</strong>
+    {% if not k.ende and k.stand > 0 %}<small>nicht innerhalb von 60 Jahren</small>{% endif %}</div>
+  <div class="kachel"><small>Zinsen bisher / noch</small><strong>{{ k.zinsen_bisher|euro }}</strong><small>noch {{ k.zinsen_rest|euro }}</small></div>
+  <div class="kachel"><small>{{ heute[:4] }}: Zinsen / Tilgung</small><strong>{{ k.zinsen_jahr|euro }}</strong><small>Tilgung {{ k.tilgung_jahr|euro }}</small></div>
+  {% if e.zins_fest_bis %}<div class="kachel"><small>Restschuld Ende Zinsbindung {{ e.zins_fest_bis|datum }}</small><strong class="neg">{{ k.stand_zinsbindung|euro }}</strong></div>{% endif %}
+  {% if e.sicherheit %}<div class="kachel"><small>Sicherheit</small><strong>{{ e.sicherheit_betrag|euro if e.sicherheit_betrag }}</strong><small>{{ e.sicherheit }}</small></div>{% endif %}
+</section>
+{% if k.berechnet_ab %}<p class="leise">Die Restschuld ist ab dem Stand vom {{ k.berechnet_ab|datum }} berechnet (Zinsen taggenau,
+Rate am Zahltag). Ein Saldoabgleich vom Kontoauszug macht den Wert wieder genau.</p>{% endif %}
+{% if e.notiz %}<p>{{ e.notiz }}</p>{% endif %}
+
+<section class="diagrammbox"><h2>Darlehensstand über die Laufzeit</h2>{{ bild_stand }}</section>
+<section class="diagrammbox"><h2>Rate: Zins- und Tilgungsanteil</h2>{{ bild_rate }}</section>
+
+<section class="spalten">
+  <form method="post" action="schulden/{{ e.id }}/eintrag" class="karte">
+    <h2>Ereignis eintragen</h2>{{ csrf_feld() }}
+    <label><span>Art</span><select name="art">{% for k2, name in arten.items() %}<option value="{{ k2 }}">{{ name }}</option>{% endfor %}</select></label>
+    <label><span>Datum</span><input type="date" name="datum" value="{{ heute }}" required></label>
+    <label><span>Betrag (beim Zinssatz in %)</span><input name="betrag" inputmode="decimal" required></label>
+    <label><span>Notiz</span><input name="notiz" placeholder="z. B. Jahreskontoauszug"></label>
+    <small>Saldoabgleich: Stand laut Bank an dem Tag, bereits aufgelaufene Zinsen bleiben stehen. Auszahlungen
+    gibt es in der Bauphase; ohne Auszahlung gilt der Darlehensbetrag am Beginn als ausgezahlt.</small>
+    <button>Eintragen</button>
+  </form>
+  <div>
+    <h2>Ereignisse</h2>
+    <table>
+      {% for x in ereignisse %}<tr><td>{{ x.datum|datum }}</td><td>{{ arten.get(x.art, x.art) }}</td>
+        <td class="zahl">{{ (x.betrag|eingabe ~ ' %') if x.art == 'zinssatz' else x.betrag|euro }}</td><td class="leise">{{ x.notiz }}</td>
+        <td>{{ loeschen('restschuld/' ~ x.id ~ '/loeschen', 'Ereignis löschen?', '×') }}</td></tr>
+      {% else %}<tr><td class="leise">Noch keine Ereignisse.</td></tr>{% endfor %}
+    </table>
+  </div>
+</section>
+
+<h2>Tilgungsplan</h2>
+<table>
+  <thead><tr><th>Jahr</th><th class="zahl">Auszahlung</th><th class="zahl">Zahlungen</th><th class="zahl">Zinsen</th><th class="zahl">Tilgung</th><th class="zahl">Stand Jahresende</th></tr></thead>
+  {% for j in jahre %}<tr class="{{ 'aktuell' if j.jahr == heute[:4] }}"><td><a href="schulden/{{ e.id }}?jahr={{ j.jahr }}#monate">{{ j.jahr }}</a></td>
+    <td class="zahl">{{ j.auszahlung|euro if j.auszahlung }}</td><td class="zahl">{{ j.zahlung|euro }}</td><td class="zahl">{{ j.zins|euro }}</td>
+    <td class="zahl">{{ j.tilgung|euro }}</td><td class="zahl neg">{{ j.stand|euro }}</td></tr>{% endfor %}
+</table>
+{% if jahr %}
+<h2 id="monate">Einzelbuchungen {{ jahr }}</h2>
+<table>
+  <thead><tr><th>Datum</th><th>Buchung</th><th class="zahl">Zins %</th><th class="zahl">Zinsen</th><th class="zahl">Tilgung</th><th class="zahl">Zahlung</th><th class="zahl">Stand</th></tr></thead>
+  {% for z in details %}<tr><td>{{ z.datum|datum }}</td><td>{{ z.text }}</td><td class="zahl">{{ z.zinssatz|eingabe }}</td>
+    <td class="zahl">{{ z.zins|euro if z.zins }}</td><td class="zahl">{{ z.tilgung|euro if z.tilgung }}</td>
+    <td class="zahl">{{ z.zahlung|euro if z.zahlung }}</td><td class="zahl neg">{{ z.stand|euro }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% endblock %}

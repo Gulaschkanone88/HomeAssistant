@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base href="{{ basis }}">
+<title>{% block titel %}Vermögen{% endblock %}</title>
+<link rel="stylesheet" href="static/style.css?v={{ version }}">
+<script src="static/app.js?v={{ version }}" defer></script>
+</head>
+<body>
+<nav class="kopf">
+  {% set seite = request.path.strip('/').split('/')[0] %}
+  <a href="./" class="{{ 'aktiv' if not seite }}">Übersicht</a>
+  <a href="konten" class="{{ 'aktiv' if seite == 'konten' }}">Konten</a>
+  <a href="depots" class="{{ 'aktiv' if seite == 'depots' }}">Depots</a>
+  <a href="wertpapiere" class="{{ 'aktiv' if seite == 'wertpapiere' }}">Wertpapiere</a>
+  <a href="sachwerte" class="{{ 'aktiv' if seite == 'sachwerte' }}">Sachwerte</a>
+  <a href="schulden" class="{{ 'aktiv' if seite == 'schulden' }}">Darlehen</a>
+  <a href="regelmaessig" class="{{ 'aktiv' if seite == 'regelmaessig' }}">Regelmäßig</a>
+  <a href="vertraege" class="{{ 'aktiv' if seite in ('vertraege', 'freistellung') }}">Verträge</a>
+  {% if benutzer_name %}<span class="wer" title="Angemeldet in Home Assistant">{{ benutzer_name }}</span>{% endif %}
+</nav>
+<main>
+{% for art, text in get_flashed_messages(with_categories=true) %}
+  <p class="meldung {{ art }}">{{ text }}</p>
+{% endfor %}
+{% block inhalt %}{% endblock %}
+</main>
+<footer>Vermögen {{ version }}</footer>
+</body>
+</html>

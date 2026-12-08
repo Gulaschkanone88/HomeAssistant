@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% from "makros.html" import eingabe, csrf_feld, loeschen %}
+{% block titel %}{{ titel }} – Vermögen{% endblock %}
+{% block inhalt %}
+<h1>{{ titel }}</h1>
+<form method="post" class="formular">
+  {{ csrf_feld() }}
+  {% for f in felder %}{{ eingabe(f) }}{% endfor %}
+  <div class="knoepfe"><button>Speichern</button> <a href="{{ zurueck }}">Abbrechen</a></div>
+</form>
+{% if loeschen_pfad %}<p>{{ loeschen(loeschen_pfad, '„' ~ titel ~ '“ wirklich löschen?', 'Löschen') }}</p>{% endif %}
+{% endblock %}

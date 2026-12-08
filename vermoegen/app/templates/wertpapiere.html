@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "makros.html" import csrf_feld %}
+{% block titel %}Wertpapiere – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile"><h1>Wertpapiere</h1>
+  <form method="post" action="kurse/abrufen" class="inline">{{ csrf_feld() }}<button class="zweit">Kurse jetzt abrufen</button></form>
+</div>
+<p class="leise">Wertpapiere entstehen mit der ersten Transaktion. {% if kursabruf %}Kurse werden alle {{ intervall }} Stunden
+abgerufen{% if letzter %}, zuletzt am {{ letzter[:10]|datum }} um {{ letzter[11:16] }} Uhr{% endif %}. Fehlt das Symbol, sucht der Abruf es
+über die ISIN an einem Euro-Handelsplatz.{% else %}Der regelmäßige Kursabruf ist in den Add-on-Optionen ausgeschaltet; Kurse von
+Hand eintragen oder mit dem Knopf abrufen.{% endif %}</p>
+<table>
+  <thead><tr><th>Name</th><th>ISIN</th><th>Art</th><th>Symbol</th><th class="zahl">Letzter Kurs</th></tr></thead>
+  {% for w, kurs, kursdatum in wertpapiere %}
+  <tr><td><a href="wertpapiere/{{ w.id }}">{{ w.name }}</a></td><td>{{ w.isin }}</td><td>{{ arten.get(w.art, w.art) }}</td>
+    <td>{{ w.symbol }}{% if w.letzter_abruf_fehler %}<br><small class="neg">{{ w.letzter_abruf_fehler }}</small>{% endif %}</td>
+    <td class="zahl">{% if kurs is not none %}{{ kurs|euro }}<br><small>{{ kursdatum|datum }}</small>{% else %}–{% endif %}</td></tr>
+  {% else %}<tr><td colspan="5" class="leise">Noch keine Wertpapiere.</td></tr>{% endfor %}
+</table>
+{% endblock %}

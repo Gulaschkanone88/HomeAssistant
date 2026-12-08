@@ -1,0 +1,27 @@
+name: Vermögen
+version: "2026.50.1"
+slug: vermoegen
+description: Private Vermögensverwaltung mit Konten, Depots, Sachwerten und Schulden
+url: https://github.com/Gulaschkanone88/HomeAssistant/tree/main/vermoegen
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:cash-multiple
+panel_admin: false
+panel_title: Vermögen
+backup: hot
+homeassistant_api: true
+map:
+  - type: homeassistant_config
+    read_only: false
+options:
+  kursabruf: true
+  kursabruf_stunden: 4
+schema:
+  kursabruf: bool
+  kursabruf_stunden: int(1,24)

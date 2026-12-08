@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "makros.html" import csrf_feld, betrag %}
+{% block titel %}CSV-Import – Vermögen{% endblock %}
+{% block inhalt %}
+<h1>CSV-Import nach „{{ ziel.name }}“</h1>
+<p class="leise">Datei {{ name }} · Kodierung {{ datei.kodierung }} · Trennzeichen „{{ '\\t' if datei.trennzeichen == '\t' else datei.trennzeichen }}“ · {{ datei.daten|length }} Datenzeilen</p>
+
+<form method="get" action="import/{{ token }}" class="filter">
+  <label>Kopfzeile ist Zeile <input type="number" name="kopfzeile" min="1" value="{{ datei.kopfzeile + 1 }}" class="kurz"></label>
+  <button class="zweit">Übernehmen</button>
+</form>
+
+<form method="post" action="import/{{ token }}">
+  {{ csrf_feld() }}
+  <input type="hidden" name="kopfzeile" value="{{ datei.kopfzeile + 1 }}">
+  <h2>Spalten zuordnen</h2>
+  <div class="raster">
+  {% for f, (label, pflicht) in felder.items() %}
+    <label><span>{{ label }}{% if pflicht %} *{% endif %}</span>
+      <select name="{{ f }}">
+        <option value="">– nicht vorhanden –</option>
+        {% for s in datei.spalten %}<option value="{{ loop.index0 }}" {{ 'selected' if zuordnung.get(f) == loop.index0 }}>{{ s }}</option>{% endfor %}
+      </select>
+    </label>
+  {% endfor %}
+  </div>
+  {% if tabelle == 'depot' %}
+  <p class="leise">Die Art wird an Wörtern wie Kauf, Verkauf, Sparplan, Dividende, Ausschüttung, Einlieferung erkannt.
+  Als Betrag den Kurswert ohne Gebühren zuordnen, nicht den Endbetrag. Neue ISINs werden als Wertpapier angelegt.</p>
+  {% endif %}
+  <div class="knoepfe">
+    <button name="schritt" value="pruefen" class="zweit">Prüfen</button>
+    {% if ergebnis and ergebnis.saetze %}<button name="schritt" value="importieren">{{ ergebnis.saetze|rejectattr('doppelt')|list|length }} Einträge importieren</button>{% endif %}
+    <a href="{{ zurueck }}">Abbrechen</a>
+  </div>
+</form>
+
+{% if ergebnis %}
+  <h2>Ergebnis der Prüfung</h2>
+  {% if ergebnis.fehler %}<div class="meldung hinweis"><strong>{{ ergebnis.fehler|length }} Zeilen nicht lesbar:</strong>
+    <ul>{% for f in ergebnis.fehler[:15] %}<li>{{ f }}</li>{% endfor %}{% if ergebnis.fehler|length > 15 %}<li>…</li>{% endif %}</ul></div>{% endif %}
+  <table>
+  {% if tabelle == 'konto' %}
+    <thead><tr><th>Datum</th><th>Empfänger</th><th>Text</th><th class="zahl">Betrag</th><th></th></tr></thead>
+    {% for s in ergebnis.saetze[:50] %}<tr class="{{ 'inaktiv' if s.doppelt }}"><td>{{ s.datum|datum }}</td><td>{{ s.gegenpartei }}</td><td class="text">{{ s.text }}</td><td class="zahl">{{ betrag(s.betrag|dez, true) }}</td><td>{{ 'schon vorhanden' if s.doppelt }}</td></tr>{% endfor %}
+  {% else %}
+    <thead><tr><th>Datum</th><th>Art</th><th>Wertpapier</th><th class="zahl">Stück</th><th class="zahl">Kurs</th><th class="zahl">Betrag</th><th class="zahl">Gebühren</th><th class="zahl">Steuern</th><th></th></tr></thead>
+    {% for s in ergebnis.saetze[:50] %}<tr class="{{ 'inaktiv' if s.doppelt }}"><td>{{ s.datum|datum }}</td><td>{{ transaktionsarten[s.art] }}</td><td>{{ s.name }}<br><small>{{ s.isin }}</small></td><td class="zahl">{{ s.stueck|stueck }}</td><td class="zahl">{{ s.kurs|euro }}</td><td class="zahl">{{ s.betrag|euro }}</td><td class="zahl">{{ s.gebuehren|euro }}</td><td class="zahl">{{ s.steuern|euro }}</td><td>{{ 'schon vorhanden' if s.doppelt }}</td></tr>{% endfor %}
+  {% endif %}
+  </table>
+  {% if ergebnis.saetze|length > 50 %}<p class="leise">… und {{ ergebnis.saetze|length - 50 }} weitere.</p>{% endif %}
+{% else %}
+  <h2>Rohdaten</h2>
+  <div class="breit"><table>
+    <thead><tr>{% for s in datei.spalten %}<th>{{ s }}</th>{% endfor %}</tr></thead>
+    {% for z in datei.daten[:8] %}<tr>{% for c in z %}<td>{{ c }}</td>{% endfor %}</tr>{% endfor %}
+  </table></div>
+{% endif %}
+{% endblock %}
