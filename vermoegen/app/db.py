@@ -122,7 +122,8 @@ CREATE TABLE IF NOT EXISTS schuld (
     zinsmethode TEXT NOT NULL DEFAULT '30/360',
     sachwert_id INTEGER REFERENCES sachwert(id) ON DELETE SET NULL,
     sicherheit TEXT NOT NULL DEFAULT '',
-    sicherheit_betrag TEXT NOT NULL DEFAULT ''
+    sicherheit_betrag TEXT NOT NULL DEFAULT '',
+    in_regelmaessig INTEGER NOT NULL DEFAULT 1
 );
 -- Ereignisse eines Darlehens; "restschuld" heißt so aus Version 0.1, als es nur Saldoabgleiche gab.
 -- art: saldo (Stand laut Bank), auszahlung, sondertilgung, zinssatz (betrag = neuer Satz in %), rate (neue Rate)
@@ -133,6 +134,41 @@ CREATE TABLE IF NOT EXISTS restschuld (
     betrag TEXT NOT NULL,
     notiz TEXT NOT NULL DEFAULT '',
     art TEXT NOT NULL DEFAULT 'saldo'
+);
+
+-- Verträge aller Art; beitrag mit rhythmus (Monate) erscheint als Ausgabe unter „Regelmäßig“
+CREATE TABLE IF NOT EXISTS vertrag (
+    id INTEGER PRIMARY KEY,
+    benutzer TEXT NOT NULL,
+    kategorie TEXT NOT NULL DEFAULT 'sonstiges',
+    name TEXT NOT NULL,
+    partner TEXT NOT NULL DEFAULT '',
+    vertragsnr TEXT NOT NULL DEFAULT '',
+    beginn TEXT NOT NULL DEFAULT '',
+    ende TEXT NOT NULL DEFAULT '',
+    gekuendigt_zum TEXT NOT NULL DEFAULT '',
+    erloschen INTEGER NOT NULL DEFAULT 0,
+    kuendigungsfrist TEXT NOT NULL DEFAULT '',
+    beitrag TEXT NOT NULL DEFAULT '',
+    rhythmus INTEGER NOT NULL DEFAULT 12,
+    faellig TEXT NOT NULL DEFAULT '',
+    versicherungssumme TEXT NOT NULL DEFAULT '',
+    selbstbeteiligung TEXT NOT NULL DEFAULT '',
+    konto_id INTEGER REFERENCES konto(id) ON DELETE SET NULL,
+    notiz TEXT NOT NULL DEFAULT ''
+);
+
+-- Freistellungsaufträge (Sparer-Pauschbetrag je Bank)
+CREATE TABLE IF NOT EXISTS freistellung (
+    id INTEGER PRIMARY KEY,
+    benutzer TEXT NOT NULL,
+    inhaber TEXT NOT NULL DEFAULT '',
+    institut TEXT NOT NULL,
+    betrag TEXT NOT NULL,
+    gueltig_ab TEXT NOT NULL,
+    gueltig_bis TEXT NOT NULL DEFAULT '',
+    gemeinsam INTEGER NOT NULL DEFAULT 0,
+    notiz TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS wiederkehrend (
@@ -189,6 +225,7 @@ MIGRATIONEN = {
           ("schuld", "zinsmethode", "TEXT NOT NULL DEFAULT '30/360'"),
           ("schuld", "sachwert_id", "INTEGER REFERENCES sachwert(id) ON DELETE SET NULL"),
           ("schuld", "sicherheit", "TEXT NOT NULL DEFAULT ''"), ("schuld", "sicherheit_betrag", "TEXT NOT NULL DEFAULT ''"),
+          ("schuld", "in_regelmaessig", "INTEGER NOT NULL DEFAULT 1"),
           ("restschuld", "art", "TEXT NOT NULL DEFAULT 'saldo'"),
           ("wiederkehrend", "variabel", "INTEGER NOT NULL DEFAULT 0"),
           ("wiederkehrend", "sachwert_id", "INTEGER REFERENCES sachwert(id) ON DELETE SET NULL")],
@@ -196,7 +233,7 @@ MIGRATIONEN = {
 
 # Indizes erst nach den Migrationen, weil sie Spalten aus späteren Versionen brauchen
 INDIZES = [f"CREATE INDEX IF NOT EXISTS {t}_benutzer ON {t} (benutzer)"
-           for t in ("konto", "depot", "sachwert", "schuld", "wiederkehrend")]
+           for t in ("konto", "depot", "sachwert", "schuld", "wiederkehrend", "vertrag", "freistellung")]
 
 
 def einrichten(con: sqlite3.Connection) -> None:

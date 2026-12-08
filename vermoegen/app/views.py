@@ -221,12 +221,58 @@ def uebersicht():
     entwicklung = None
     if len(verlauf) >= 2:
         entwicklung = verlauf[-1].netto - verlauf[0].netto, verlauf[0].stichtag
+    aktiva, passiva = bilanz(v)
+    summe_a = sum((w for _, zeilen in aktiva for _, _, w in zeilen), NULL)
+    summe_p = sum((w for _, zeilen in passiva for _, _, w in zeilen), NULL)
+    farben = ["r1", "r2", "r3", "r4", "r6", "r7", "r8", "r9"]
+    teile_a = [diagramm.Teil(gr, sum((w for _, _, w in z), NULL), farben[i % len(farben)]) for i, (gr, z) in enumerate(aktiva)]
+    teile_p = [diagramm.Teil(gr, sum((w for _, _, w in z), NULL), "neg" if i % 2 == 0 else "neg2")
+               for i, (gr, z) in enumerate(passiva)]
+    if summe_a > summe_p:
+        teile_p.append(diagramm.Teil("Nettovermögen", summe_a - summe_p, "leer"))
+    bild_bilanz = diagramm.balken([("Vermögen", teile_a), ("Verbindlichkeiten", teile_p)],
+                                  notiz={1: f"Netto {euro(v.netto)}"} if summe_a > summe_p else None)
+    gliederung = []
+    for i, (gr, z) in enumerate(aktiva):
+        gliederung.append(diagramm.Teil(gr, sum((w for _, _, w in z), NULL), farben[i % len(farben)]))
+    bild_gliederung = diagramm.kreis(gliederung, mitte=euro(summe_a).replace(",00 €", " €"))
     return render_template(
         "uebersicht.html", v=v, diagramm=diagramm.linien(reihen), hinweise=sorted(set(hinweise)),
+        aktiva=aktiva, passiva=passiva, summe_a=summe_a, summe_p=summe_p, bild_bilanz=bild_bilanz,
+        bild_gliederung=bild_gliederung,
         kontoarten=KONTOARTEN, kategorien=SACHWERTKATEGORIEN, zeitraum=schluessel, entwicklung=entwicklung,
-        regel=regelmaessig.auswerten(regelmaessig.eintraege(con(), benutzer(), nur_aktive=True)),
+        regel=regelmaessig.auswerten(regelmaessig.alle(con(), benutzer())),
         altdaten=altdaten_anzahl() if g.get("ist_admin") else 0,
     )
+
+
+def bilanz(v) -> tuple[list, list]:
+    """Vermögen und Verbindlichkeiten gruppiert: [(Gruppe, [(Name, Link, Betrag)])].
+
+    Konten im Minus (Dispo, Kreditkarte) stehen als Verbindlichkeit, mit positivem Betrag.
+    """
+    aktiva: dict[str, list] = {}
+    passiva: dict[str, list] = {}
+    for k, w in v.konten:
+        if w < 0:
+            passiva.setdefault("Konten im Minus", []).append((k["name"], f"konten/{k['id']}", -w))
+        else:
+            gruppe = "Bargeld" if k["art"] == "bar" else "Bankguthaben"
+            aktiva.setdefault(gruppe, []).append((k["name"], f"konten/{k['id']}", w))
+    for d, w in v.depots:
+        aktiva.setdefault("Wertpapiere", []).append((d["name"], f"depots/{d['id']}", w))
+    for x, w in v.sachwerte:
+        gruppe = SACHWERTKATEGORIEN.get(x["kategorie"], x["kategorie"])
+        gruppe = {"Immobilie": "Immobilien", "Fahrzeug": "Fahrzeuge", "Beteiligung": "Beteiligungen",
+                  "Forderung": "Forderungen", "Sonstiges": "Sonstige Sachwerte"}.get(gruppe, gruppe)
+        aktiva.setdefault(gruppe, []).append((x["name"], f"sachwerte/{x['id']}", w))
+    for x, w in v.schulden:
+        gruppe = SCHULDKATEGORIEN.get(x["kategorie"], "Sonstiges")
+        gruppe = {"Sonstiges": "Sonstige Verbindlichkeiten"}.get(gruppe, gruppe)
+        passiva.setdefault(gruppe, []).append((x["name"], f"schulden/{x['id']}", w))
+    reihenfolge = ["Bankguthaben", "Bargeld", "Wertpapiere"]
+    a = sorted(aktiva.items(), key=lambda g_: (reihenfolge.index(g_[0]) if g_[0] in reihenfolge else 9, g_[0]))
+    return a, list(passiva.items())
 
 
 # ---------------------------------------------------------------- Konten
@@ -487,12 +533,39 @@ def _import_schreiben(tabelle, ziel, saetze) -> int:
 
 # ---------------------------------------------------------------- Depots
 
-DEPOT_FELDER = [
-    {"name": "name", "label": "Name", "typ": "text", "pflicht": True},
-    {"name": "institut", "label": "Bank / Broker", "typ": "text"},
-    {"name": "notiz", "label": "Notiz", "typ": "textarea"},
-    {"name": "aktiv", "label": "Aktiv (in der Übersicht zeigen)", "typ": "checkbox", "vorgabe": True},
-]
+def depot_felder() -> list[dict]:
+    return [
+        {"name": "name", "label": "Name", "typ": "text", "pflicht": True},
+        {"name": "institut", "label": "Bank / Broker", "typ": "text"},
+        {"name": "depotnummer", "label": "Depotnummer", "typ": "text"},
+        {"name": "konto_id", "label": "Verrechnungskonto", "typ": "select", "optionen": _konten_auswahl(),
+         "hilfe": "Das Konto, über das Käufe, Verkäufe und Ausschüttungen laufen. Es wird beim Depot als Cash "
+                  "gezeigt, im Vermögen aber nur einmal (als Konto) gezählt."},
+        {"name": "notiz", "label": "Notiz", "typ": "textarea"},
+        {"name": "aktiv", "label": "Aktiv (in der Übersicht zeigen)", "typ": "checkbox", "vorgabe": True},
+    ]
+
+
+def _konten_auswahl() -> dict:
+    konten = {"": "– keines –"}
+    konten.update({str(k["id"]): k["name"] for k in con().execute(
+        "SELECT id, name FROM konto WHERE benutzer = ? ORDER BY aktiv DESC, name", (benutzer(),))})
+    return konten
+
+
+def _konto_pruefen(werte: dict) -> dict:
+    kid = werte.get("konto_id")
+    werte["konto_id"] = eigen("konto", int(kid))["id"] if kid else None
+    return werte
+
+
+def depot_cash(d) -> tuple[str, Decimal] | None:
+    if not d["konto_id"]:
+        return None
+    k = con().execute("SELECT * FROM konto WHERE id = ? AND benutzer = ?", (d["konto_id"], benutzer())).fetchone()
+    if not k:
+        return None
+    return k, b.konto_saldo(con(), k, _heute()) or NULL
 
 
 @bp.get("/depots")
@@ -504,17 +577,19 @@ def depots():
     aktive = [d for d, _ in zeilen if d["aktiv"]]
     starts = {r[0]: r[1] for r in con().execute("SELECT depot_id, MIN(datum) FROM transaktion GROUP BY depot_id")}
     bild = kategorie_diagramm(aktive, lambda d, t: b.depot_wert(con(), d["id"], t), lambda d: starts.get(d["id"]), monate)
-    return render_template("depots.html", depots=zeilen, summe=summe, diagramm=bild, zeitraum=schluessel)
+    cash = {d["id"]: depot_cash(d) for d, _ in zeilen}
+    return render_template("depots.html", depots=zeilen, summe=summe, diagramm=bild, zeitraum=schluessel, cash=cash)
 
 
 @bp.route("/depots/neu", methods=["GET", "POST"])
 def depot_neu():
-    return bearbeiten("depot", DEPOT_FELDER, "Neues Depot", "depots", nach_speichern=lambda i: f"depots/{i}")
+    return bearbeiten("depot", depot_felder(), "Neues Depot", "depots", nach_speichern=lambda i: f"depots/{i}",
+                      pruefen=_konto_pruefen)
 
 
 @bp.route("/depots/<int:id_>/bearbeiten", methods=["GET", "POST"])
 def depot_bearbeiten(id_):
-    return bearbeiten("depot", DEPOT_FELDER, "Depot bearbeiten", f"depots/{id_}", id_)
+    return bearbeiten("depot", depot_felder(), "Depot bearbeiten", f"depots/{id_}", id_, pruefen=_konto_pruefen)
 
 
 @bp.get("/depots/<int:id_>")
@@ -532,6 +607,12 @@ def depot(id_):
         "dividenden": sum((p.dividenden for p in positionen), NULL),
     }
     summen["unrealisiert"] = summen["marktwert"] - summen["einstand"]
+    summen["gv"] = summen["unrealisiert"] + summen["realisiert"] + summen["dividenden"]
+    cash = depot_cash(d)
+    balken = diagramm.gruppenbalken([
+        (p.name if len(p.name) <= 18 else p.name[:17] + "…",
+         [diagramm.Teil("Investiert", p.einstand, "r8"), diagramm.Teil("Stand", p.marktwert, "r2")])
+        for p in offen]) if offen else None
     wertpapiere = con().execute("SELECT isin, name FROM wertpapier WHERE " + dienste.SICHTBARE_WERTPAPIERE
                                 + " ORDER BY name", {"benutzer": benutzer()}).fetchall()
     schluessel, monate = zeitraum()
@@ -543,6 +624,7 @@ def depot(id_):
     return render_template(
         "depot.html", d=d, positionen=positionen, transaktionen=transaktionen, summen=summen,
         wertpapiere=wertpapiere, arten=TRANSAKTIONSARTEN, heute=_heute(), diagramm=bild, zeitraum=schluessel,
+        cash=cash, balken=balken,
     )
 
 
@@ -686,9 +768,22 @@ def wertpapier_loeschen(id_):
 
 # ---------------------------------------------------------------- Sachwerte
 
+NUTZUNGEN = {"": "–", "selbst": "selbst genutzt", "vermietet": "vermietet", "teilweise": "teilweise vermietet",
+             "leer": "leer stehend / unbebaut", "sonstiges": "sonstige Nutzung"}
+
 SACHWERT_FELDER = [
     {"name": "name", "label": "Bezeichnung", "typ": "text", "pflicht": True},
     {"name": "kategorie", "label": "Kategorie", "typ": "select", "optionen": SACHWERTKATEGORIEN},
+    {"name": "anschaffung_datum", "label": "Gekauft am", "typ": "date"},
+    {"name": "anschaffung_preis", "label": "Kaufpreis (mit Nebenkosten)", "typ": "zahl",
+     "hilfe": "Grundlage für Wertentwicklung und Rendite."},
+    {"name": "nutzung", "label": "Nutzung", "typ": "select", "optionen": NUTZUNGEN},
+    {"name": "adresse", "label": "Adresse / Lage", "typ": "textarea"},
+    {"name": "grundbuch", "label": "Grundbuch (Amtsgericht, Blatt, Flurstück)", "typ": "textarea"},
+    {"name": "abteilung2", "label": "Abteilung II (Lasten, Beschränkungen)", "typ": "textarea",
+     "hilfe": "z. B. Wegerecht, Nießbrauch, Wohnrecht"},
+    {"name": "abteilung3", "label": "Abteilung III (Grundschulden, Hypotheken)", "typ": "textarea",
+     "hilfe": "z. B. Grundschuld 340.000 € für Allianz Leben"},
     {"name": "notiz", "label": "Notiz", "typ": "textarea"},
     {"name": "aktiv", "label": "Aktiv (in der Übersicht zeigen)", "typ": "checkbox", "vorgabe": True},
 ]
@@ -722,13 +817,35 @@ def sachwert_bearbeiten(id_):
 @bp.get("/sachwerte/<int:id_>")
 def sachwert(id_):
     s = eigen("sachwert", id_)
+    heute = _heute()
     eintraege = con().execute("SELECT * FROM bewertung WHERE sachwert_id = ? ORDER BY datum DESC, id DESC",
                               (id_,)).fetchall()
     schluessel, monate = zeitraum()
     bild = diagramm.linie(b.sachwert_verlauf(con(), id_, monate), "Wert")
-    return render_template("verlauf.html", art="sachwert", e=s, eintraege=eintraege, heute=_heute(),
-                           wert=b.sachwert_wert(con(), id_, _heute()), kategorien=SACHWERTKATEGORIEN,
-                           diagramm=bild, zeitraum=schluessel)
+    wert = b.sachwert_wert(con(), id_, heute)
+    darlehen_ = [(x, b.schuld_stand(con(), x, heute)) for x in con().execute(
+        "SELECT * FROM schuld WHERE sachwert_id = ? AND benutzer = ? ORDER BY name", (id_, benutzer()))]
+    schulden_summe = sum((w for x, w in darlehen_ if x["aktiv"]), NULL)
+    alle_posten = list(regelmaessig.eintraege(con(), benutzer(), nur_aktive=True)) + \
+        regelmaessig.automatische(con(), benutzer(), heute)
+    posten = [(e, regelmaessig.im_schnitt(e, heute) * 12) for e in alle_posten if e["sachwert_id"] == id_]
+    ein = sum((w for e, w in posten if w > 0), NULL)
+    kosten = -sum((w for e, w in posten if w < 0 and e["kategorie"] != "kredit"), NULL)
+    raten = -sum((w for e, w in posten if w < 0 and e["kategorie"] == "kredit"), NULL)
+    preis = zahl(s["anschaffung_preis"], leer_ist_null=True)
+    kennz = {
+        "eigenkapital": wert - schulden_summe,
+        "wertaenderung": wert - preis if preis else None,
+        "wertaenderung_prozent": (wert - preis) / preis * 100 if preis else None,
+        "beleihung": schulden_summe / wert * 100 if wert > 0 and schulden_summe else None,
+        "ein": ein, "kosten": kosten, "raten": raten, "netto": ein - kosten, "cashflow": ein - kosten - raten,
+        "rendite_kauf": (ein - kosten) / preis * 100 if preis and ein else None,
+        "rendite_wert": (ein - kosten) / wert * 100 if wert > 0 and ein else None,
+    }
+    return render_template("sachwert.html", e=s, eintraege=eintraege, heute=heute, wert=wert,
+                           kategorien=SACHWERTKATEGORIEN, nutzungen=NUTZUNGEN, diagramm=bild, zeitraum=schluessel,
+                           darlehen=darlehen_, schulden_summe=schulden_summe, posten=posten, k=kennz,
+                           rkategorien=regelmaessig.KATEGORIEN)
 
 
 @bp.post("/sachwerte/<int:id_>/eintrag")
@@ -793,6 +910,8 @@ def schuld_felder() -> list[dict]:
         {"name": "sicherheit", "label": "Sicherheit", "typ": "text",
          "hilfe": "z. B. Grundschuld Abt. III Nr. 1, Abtretung Lebensversicherung"},
         {"name": "sicherheit_betrag", "label": "Betrag der Sicherheit", "typ": "zahl"},
+        {"name": "in_regelmaessig", "label": "Rate unter „Regelmäßig“ als Ausgabe zählen", "typ": "checkbox",
+         "vorgabe": True, "hilfe": "Abwählen, wenn die Rate dort schon als eigener Posten steht."},
         {"name": "notiz", "label": "Notiz", "typ": "textarea"},
         {"name": "aktiv", "label": "Aktiv (in der Übersicht zeigen)", "typ": "checkbox", "vorgabe": True},
     ]
@@ -884,6 +1003,9 @@ def regelmaessig_felder() -> list[dict]:
     konten = {"": "– kein bestimmtes Konto –"}
     konten.update({str(k["id"]): k["name"] for k in con().execute(
         "SELECT id, name FROM konto WHERE benutzer = ? AND aktiv = 1 ORDER BY name", (benutzer(),))})
+    sachwerte = {"": "– nichts –"}
+    sachwerte.update({str(x["id"]): x["name"] for x in con().execute(
+        "SELECT id, name FROM sachwert WHERE benutzer = ? ORDER BY name", (benutzer(),))})
     return [
         {"name": "name", "label": "Bezeichnung", "typ": "text", "pflicht": True},
         {"name": "art", "label": "Art", "typ": "select", "optionen": regelmaessig.ARTEN, "vorgabe": "ausgabe"},
@@ -898,6 +1020,10 @@ def regelmaessig_felder() -> list[dict]:
          "vorgabe": "sonstiges",
          "hilfe": "„Sparen / Sparplan“ zählt zur Sparquote, „Kreditrate“ wird getrennt ausgewiesen."},
         {"name": "konto_id", "label": "Konto", "typ": "select", "optionen": konten},
+        {"name": "sachwert_id", "label": "Gehört zu (z. B. Immobilie)", "typ": "select", "optionen": sachwerte,
+         "hilfe": "Mieteinnahmen und Kosten einer Immobilie ergeben dort die Rendite."},
+        {"name": "variabel", "label": "Variabel (Pauschale, z. B. Lebensmittel)", "typ": "checkbox",
+         "hilfe": "Geschätzter Durchschnitt statt fester Betrag; wird getrennt ausgewiesen."},
         {"name": "notiz", "label": "Notiz", "typ": "textarea"},
         {"name": "aktiv", "label": "Aktiv (in Auswertung und Prognose)", "typ": "checkbox", "vorgabe": True},
     ]
@@ -905,15 +1031,17 @@ def regelmaessig_felder() -> list[dict]:
 
 def _regelmaessig_pruefen(werte: dict) -> dict:
     konto_id = werte.pop("konto_id", "")
+    sachwert_id = werte.pop("sachwert_id", "")
     daten = regelmaessig.pruefen(werte)
     daten["konto_id"] = eigen("konto", int(konto_id))["id"] if konto_id else None
+    daten["sachwert_id"] = eigen("sachwert", int(sachwert_id))["id"] if sachwert_id else None
     return daten
 
 
 @bp.get("/regelmaessig")
 def regelmaessig_liste():
-    liste = regelmaessig.eintraege(con(), benutzer())
     heute = _heute()
+    liste = list(regelmaessig.eintraege(con(), benutzer())) + regelmaessig.automatische(con(), benutzer(), heute)
     ende_fenster = regelmaessig.zwoelf_monate(heute)
     zeilen = []
     for e in liste:
@@ -922,8 +1050,28 @@ def regelmaessig_liste():
     auswertung = regelmaessig.auswerten(liste, heute)
     prognose = regelmaessig.prognose(con(), liste, benutzer(), 12, heute)
     bild = diagramm.linien([diagramm.Reihe("Konten (Prognose)", prognose, "r1", flaeche=True)])
+    a = auswertung
+    rest = a.einnahmen - a.ausgaben
+    bild_einaus = diagramm.balken(
+        [("Einnahmen", [diagramm.Teil("regelmäßige Einnahmen", a.ein_regelmaessig, "pos"),
+                        diagramm.Teil("variable Einnahmen", a.ein_variabel, "pos2")]),
+         ("Ausgaben", [diagramm.Teil("regelmäßige Ausgaben", a.aus_regelmaessig, "neg"),
+                       diagramm.Teil("variable Ausgaben", a.aus_variabel, "neg2")]
+          + ([diagramm.Teil("Überschuss", rest, "leer")] if rest > 0 else []))],
+        notiz={1: f"Überschuss {euro(rest)}"} if rest > 0 else None)
+    try:
+        jahr = int(request.args.get("jahr") or heute[:4])
+    except ValueError:
+        jahr = int(heute[:4])
+    jahr = min(max(jahr, 1990), 2100)
+    monatsnamen = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
+    jv = regelmaessig.jahresverlauf(liste, jahr)
+    bild_jahr = diagramm.gruppenbalken([(monatsnamen[m - 1], [diagramm.Teil("Einnahmen", ein, "pos"),
+                                                              diagramm.Teil("Ausgaben", aus, "neg")])
+                                        for m, ein, aus in jv])
     return render_template(
         "regelmaessig.html", zeilen=zeilen, a=auswertung, kategorien=regelmaessig.KATEGORIEN,
+        bild_einaus=bild_einaus, bild_jahr=bild_jahr, jahr=jahr, jahresverlauf=jv, monatsnamen=monatsnamen,
         rhythmen=regelmaessig.RHYTHMEN, nach_kategorie=regelmaessig.nach_kategorie(liste, heute),
         naechste=regelmaessig.naechste(liste, 60, heute), diagramm=bild, prognose=prognose, heute=heute,
     )

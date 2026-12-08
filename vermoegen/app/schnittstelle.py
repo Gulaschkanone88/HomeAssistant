@@ -17,7 +17,7 @@ from flask import Blueprint, abort, current_app, g, jsonify, request
 
 from . import BENUTZER_ID, __version__, berechnung as b, darlehen, dienste, regelmaessig
 from .geld import Eingabefehler, datum
-from .views import (KONTOARTEN, SACHWERTKATEGORIEN, TRANSAKTIONSARTEN, WERTPAPIERARTEN, con)
+from .views import (KONTOARTEN, SACHWERTKATEGORIEN, TRANSAKTIONSARTEN, WERTPAPIERARTEN, bilanz, con)
 
 api = Blueprint("schnittstelle", __name__, url_prefix="/api/v1")
 
@@ -104,7 +104,11 @@ def uebersicht():
         schulden=[{"id": s["id"], "name": s["name"], "glaeubiger": s["glaeubiger"],
                    "zinssatz": float(s["zinssatz"]) if s["zinssatz"] else None,
                    "rate": zahl_aus(s["rate"]) if s["rate"] else None, "restschuld": zahl_aus(w)} for s, w in v.schulden],
-        hinweis="Nur aktive Posten. Beträge in EUR, Schulden positiv angegeben und im Nettovermögen abgezogen.",
+        bilanz={seite: [{"gruppe": gr, "summe": zahl_aus(sum((w for _, _, w in z), Decimal(0))),
+                         "posten": [{"name": n, "betrag": zahl_aus(w)} for n, _, w in z]} for gr, z in teil]
+                for seite, teil in zip(("vermoegen", "verbindlichkeiten"), bilanz(v))},
+        hinweis="Nur aktive Posten. Beträge in EUR, Schulden positiv angegeben und im Nettovermögen abgezogen. "
+                "bilanz: gruppiert, Konten im Minus stehen bei den Verbindlichkeiten.",
     )
 
 
@@ -150,11 +154,19 @@ def depot():
         (d["id"], stichtag, limit)).fetchall()
     marktwert = sum((p.marktwert for p in offen), Decimal(0))
     einstand = sum((p.einstand for p in offen), Decimal(0))
+    realisiert = sum((p.realisiert for p in positionen), Decimal(0))
+    dividenden = sum((p.dividenden for p in positionen), Decimal(0))
+    konto = con().execute("SELECT * FROM konto WHERE id = ? AND benutzer = ?",
+                          (d["konto_id"], g.benutzer)).fetchone() if d["konto_id"] else None
+    cash = b.konto_saldo(con(), konto, stichtag) if konto else None
     return jsonify(
-        depot={"id": d["id"], "name": d["name"], "bank": d["institut"], "aktiv": bool(d["aktiv"])},
+        depot={"id": d["id"], "name": d["name"], "bank": d["institut"], "aktiv": bool(d["aktiv"]),
+               "depotnummer": d["depotnummer"] or None, "verrechnungskonto": konto["name"] if konto else None},
         stichtag=stichtag,
         summen={"marktwert": zahl_aus(marktwert), "einstand": zahl_aus(einstand),
                 "unrealisiert": zahl_aus(marktwert - einstand),
+                "gv_gesamt": zahl_aus(marktwert - einstand + realisiert + dividenden),
+                "cash": zahl_aus(cash) if cash is not None else None,
                 "realisiert": zahl_aus(sum((p.realisiert for p in positionen), Decimal(0))),
                 "dividenden_netto": zahl_aus(sum((p.dividenden for p in positionen), Decimal(0)))},
         positionen=[{
@@ -164,6 +176,7 @@ def depot():
             "gewinn_unrealisiert": zahl_aus(p.unrealisiert),
             "gewinn_prozent": zahl_aus(p.unrealisiert_prozent) if p.unrealisiert_prozent is not None else None,
             "realisiert": zahl_aus(p.realisiert), "dividenden_netto": zahl_aus(p.dividenden),
+            "gv_gesamt": zahl_aus(p.unrealisiert + p.realisiert + p.dividenden),
             "anteil_prozent": zahl_aus(p.marktwert / marktwert * 100) if marktwert else None,
             "warnungen": p.warnungen,
         } for p in offen],
@@ -197,6 +210,13 @@ def posten():
     for s in con().execute("SELECT * FROM sachwert WHERE benutzer = ? ORDER BY aktiv DESC, name", (g.benutzer,)):
         sachwerte.append({"id": s["id"], "name": s["name"], "aktiv": bool(s["aktiv"]),
                           "kategorie": SACHWERTKATEGORIEN.get(s["kategorie"], s["kategorie"]), "notiz": s["notiz"],
+                          "gekauft_am": s["anschaffung_datum"] or None,
+                          "kaufpreis": zahl_aus(s["anschaffung_preis"]) if s["anschaffung_preis"] else None,
+                          "nutzung": s["nutzung"] or None, "adresse": s["adresse"] or None,
+                          "grundbuch": s["grundbuch"] or None, "abteilung2": s["abteilung2"] or None,
+                          "abteilung3": s["abteilung3"] or None,
+                          "darlehen": [x["name"] for x in con().execute(
+                              "SELECT name FROM schuld WHERE sachwert_id = ? AND benutzer = ?", (s["id"], g.benutzer))],
                           "wert": zahl_aus(b.sachwert_wert(con(), s["id"], b.heute())),
                           "bewertungen": [{"datum": x["datum"], "wert": zahl_aus(x["wert"]), "notiz": x["notiz"]}
                                           for x in con().execute("SELECT * FROM bewertung WHERE sachwert_id = ? "
@@ -366,17 +386,22 @@ def _regelmaessig_aus(e, heute: str) -> dict:
             "erste": e["erste"], "ende": e["ende"] or None, "aktiv": bool(e["aktiv"]),
             "kategorie": e["kategorie"], "kategorie_name": regelmaessig.KATEGORIEN.get(e["kategorie"]),
             "konto": e["konto_name"], "notiz": e["notiz"], "je_monat": zahl_aus(regelmaessig.je_monat(e)),
-            "naechste_faelligkeit": naechste[0] if naechste else None}
+            "naechste_faelligkeit": naechste[0] if naechste else None,
+            "variabel": bool(regelmaessig._feld(e, "variabel")),
+            "automatisch": bool(regelmaessig._feld(e, "automatisch", False)),
+            "quelle": regelmaessig._feld(e, "quelle", "") or None}
 
 
 @api.get("/regelmaessig")
 def regelmaessig_lesen():
     heute = b.heute()
-    liste = regelmaessig.eintraege(con(), g.benutzer)
+    liste = list(regelmaessig.eintraege(con(), g.benutzer)) + regelmaessig.automatische(con(), g.benutzer, heute)
     a = regelmaessig.auswerten(liste, heute)
     return jsonify(
         auswertung={"einnahmen_je_monat": zahl_aus(a.einnahmen), "ausgaben_je_monat": zahl_aus(a.ausgaben),
                     "ueberschuss_je_monat": zahl_aus(a.ueberschuss), "sparen_je_monat": zahl_aus(a.sparen),
+                    "variable_ausgaben_je_monat": zahl_aus(a.aus_variabel),
+                    "verbleibt_vor_variablen": zahl_aus(a.verbleibt_regelmaessig),
                     "kreditraten_je_monat": zahl_aus(a.tilgung),
                     "sparquote_prozent": zahl_aus(a.sparquote) if a.sparquote is not None else None},
         nach_kategorie=[{"art": art, "kategorie": k, "kategorie_name": regelmaessig.KATEGORIEN.get(k),
@@ -388,7 +413,9 @@ def regelmaessig_lesen():
                          for d, w in regelmaessig.prognose(con(), liste, g.benutzer, 12, heute)],
         kategorien=regelmaessig.KATEGORIEN,
         hinweis="Geplante Posten, nichts davon ist gebucht. Monatswerte: Durchschnitt der nächsten zwölf Monate. "
-                "Sparquote: (Sparposten + Überschuss) / Einnahmen. Prognose: aktive Konten heute plus Fälligkeiten.",
+                "Sparquote: (Sparposten + Überschuss) / Einnahmen. Prognose: aktive Konten heute plus Fälligkeiten. "
+                "automatisch: Darlehensraten, Dividenden (Ø 12 Monate) und Vertragsbeiträge, ändern nur an der "
+                "Quelle. variabel: geschätzte Pauschale.",
     )
 
 
@@ -398,8 +425,12 @@ def regelmaessig_anlegen():
     konto_id = None
     if daten.get("konto"):
         konto_id = dienste.finden(con(), "konto", daten.get("konto"), "Konto", benutzer=g.benutzer)["id"]
-    werte = {k: daten.get(k) for k in ("name", "art", "betrag", "rhythmus", "erste", "ende", "kategorie", "notiz")}
-    nr = regelmaessig.anlegen(con(), g.benutzer, werte, konto_id)
+    sachwert_id = None
+    if daten.get("sachwert"):
+        sachwert_id = dienste.finden(con(), "sachwert", daten.get("sachwert"), "Sachwert", benutzer=g.benutzer)["id"]
+    werte = {k: daten.get(k) for k in ("name", "art", "betrag", "rhythmus", "erste", "ende", "kategorie", "notiz",
+                                       "variabel")}
+    nr = regelmaessig.anlegen(con(), g.benutzer, werte, konto_id, sachwert_id)
     e = next(x for x in regelmaessig.eintraege(con(), g.benutzer) if x["id"] == nr)
     return jsonify(gespeichert=True, posten=_regelmaessig_aus(e, b.heute())), 201
 

@@ -7,7 +7,8 @@
   <div><a class="knopf zweit" href="depots/{{ d.id }}/bearbeiten">Bearbeiten</a>
   {{ loeschen('depots/' ~ d.id ~ '/loeschen', 'Depot „' ~ d.name ~ '“ mit allen Transaktionen löschen?', 'Depot löschen') }}</div>
 </div>
-{% if d.institut %}<p class="leise">{{ d.institut }}</p>{% endif %}
+{% set angaben = [d.institut, ('Depot ' ~ d.depotnummer) if d.depotnummer else ''] | select | list %}
+<p class="leise">{{ angaben | join(' · ') }}{% if cash %}{{ ' · ' if angaben }}Verrechnungskonto <a href="konten/{{ cash[0].id }}">{{ cash[0].name }}</a>{% endif %}</p>
 
 <section class="kacheln">
   <div class="kachel gross"><span>Marktwert</span><strong>{{ betrag(summen.marktwert) }}</strong></div>
@@ -15,13 +16,16 @@
   <div class="kachel"><span>Unrealisiert</span><strong>{{ betrag(summen.unrealisiert, true) }}</strong></div>
   <div class="kachel"><span>Realisiert</span><strong>{{ betrag(summen.realisiert, true) }}</strong></div>
   <div class="kachel"><span>Dividenden netto</span><strong>{{ betrag(summen.dividenden) }}</strong></div>
+  <div class="kachel"><span>G/V gesamt</span><strong>{{ betrag(summen.gv, true) }}</strong></div>
+  {% if cash %}<div class="kachel"><span>Cash ({{ cash[0].name }})</span><strong>{{ betrag(cash[1]) }}</strong></div>
+  <div class="kachel"><span>Depot mit Cash</span><strong>{{ betrag(summen.marktwert + cash[1]) }}</strong></div>{% endif %}
 </section>
 
 {{ diagramm_block("Marktwert und Einstand", diagramm, zeitraum) }}
 
 <h2>Bestand</h2>
 <div class="breit"><table>
-  <thead><tr><th>Wertpapier</th><th class="zahl">Stück</th><th class="zahl">Einstand</th><th class="zahl">Kurs</th><th class="zahl">Marktwert</th><th class="zahl">Gewinn</th><th class="zahl">Dividenden</th></tr></thead>
+  <thead><tr><th>Wertpapier</th><th class="zahl">Stück</th><th class="zahl">Einstand</th><th class="zahl">Kurs</th><th class="zahl">Marktwert</th><th class="zahl">Gewinn</th><th class="zahl">Dividenden</th><th class="zahl">G/V gesamt</th></tr></thead>
   {% for p in positionen if p.offen %}
   <tr>
     <td><a href="wertpapiere/{{ p.wertpapier_id }}">{{ p.name }}</a><br><small>{{ p.isin }}</small></td>
@@ -31,9 +35,11 @@
     <td class="zahl">{{ p.marktwert|euro }}</td>
     <td class="zahl">{{ betrag(p.unrealisiert, true) }}<br><small>{{ p.unrealisiert_prozent|prozent }}</small></td>
     <td class="zahl">{{ p.dividenden|euro }}</td>
+    <td class="zahl">{{ betrag(p.unrealisiert + p.realisiert + p.dividenden, true) }}</td>
   </tr>
-  {% else %}<tr><td colspan="7" class="leise">Kein Bestand.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="8" class="leise">Kein Bestand.</td></tr>{% endfor %}
 </table></div>
+{% if balken %}<section class="diagrammbox"><h2>Investiert und Stand je Position</h2>{{ balken }}</section>{% endif %}
 {% set geschlossen = positionen|rejectattr('offen')|list %}
 {% if geschlossen %}
 <details><summary>Verkaufte Positionen ({{ geschlossen|length }})</summary>

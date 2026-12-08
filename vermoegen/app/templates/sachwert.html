@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "makros.html" import betrag, csrf_feld, loeschen, diagramm_block with context %}
+{% block titel %}{{ e.name }} – Vermögen{% endblock %}
+{% block inhalt %}
+<div class="titelzeile">
+  <h1>{{ e.name }}</h1>
+  <div><a class="knopf zweit" href="sachwerte/{{ e.id }}/bearbeiten">Bearbeiten</a>
+  {{ loeschen('sachwerte/' ~ e.id ~ '/loeschen', '„' ~ e.name ~ '“ mit allen Bewertungen löschen?', 'Löschen') }}</div>
+</div>
+<p class="leise">{{ kategorien.get(e.kategorie, e.kategorie) }}{% if e.nutzung %} · {{ nutzungen.get(e.nutzung, e.nutzung) }}{% endif %}
+  {% if e.anschaffung_datum %} · gekauft {{ e.anschaffung_datum|datum }}{% endif %}
+  {% if e.anschaffung_preis %} für {{ e.anschaffung_preis|euro }}{% endif %}{% if not e.aktiv %} · inaktiv{% endif %}</p>
+
+<section class="kacheln">
+  <div class="kachel gross"><span>Aktueller Wert</span><strong>{{ betrag(wert) }}</strong></div>
+  {% if k.wertaenderung is not none %}<div class="kachel"><span>Seit Kauf</span><strong>{{ betrag(k.wertaenderung, true) }}</strong><small>{{ k.wertaenderung_prozent|prozent }}</small></div>{% endif %}
+  {% if darlehen %}
+  <div class="kachel"><span>Darlehen</span><strong class="neg">{{ schulden_summe|euro }}</strong>{% if k.beleihung is not none %}<small>Beleihung {{ k.beleihung|prozent(vorzeichen=false) }}</small>{% endif %}</div>
+  <div class="kachel"><span>Eigenkapital</span><strong>{{ betrag(k.eigenkapital) }}</strong></div>
+  {% endif %}
+  {% if k.ein %}
+  <div class="kachel"><span>Nettoertrag im Jahr</span><strong>{{ betrag(k.netto, true) }}</strong><small>Einnahmen {{ k.ein|euro }} − Kosten {{ k.kosten|euro }}</small></div>
+  <div class="kachel"><span>Nettorendite</span><strong>{{ k.rendite_kauf|prozent if k.rendite_kauf is not none else '–' }}</strong><small>auf den Kaufpreis{% if k.rendite_wert is not none %}; {{ k.rendite_wert|prozent }} auf den Wert{% endif %}</small></div>
+  {% endif %}
+  {% if k.raten %}<div class="kachel"><span>Cashflow im Jahr nach Raten</span><strong>{{ betrag(k.cashflow, true) }}</strong></div>{% endif %}
+</section>
+{% if e.notiz %}<p>{{ e.notiz }}</p>{% endif %}
+
+{{ diagramm_block("Wertverlauf", diagramm, zeitraum) }}
+
+{% if e.adresse or e.grundbuch or e.abteilung2 or e.abteilung3 %}
+<section class="spalten">
+  {% if e.adresse %}<div class="karte"><h2>Adresse</h2><p class="umbruch">{{ e.adresse }}</p></div>{% endif %}
+  {% if e.grundbuch or e.abteilung2 or e.abteilung3 %}<div class="karte"><h2>Grundbuch</h2>
+    {% if e.grundbuch %}<p class="umbruch">{{ e.grundbuch }}</p>{% endif %}
+    {% if e.abteilung2 %}<h3>Abteilung II</h3><p class="umbruch">{{ e.abteilung2 }}</p>{% endif %}
+    {% if e.abteilung3 %}<h3>Abteilung III</h3><p class="umbruch">{{ e.abteilung3 }}</p>{% endif %}</div>{% endif %}
+</section>
+{% endif %}
+
+<section class="spalten">
+  <div>
+    <h2>Verknüpfte Darlehen</h2>
+    <table>
+      {% for x, w in darlehen %}<tr class="{{ 'inaktiv' if not x.aktiv }}"><td><a href="schulden/{{ x.id }}">{{ x.name }}</a></td><td class="leise">{{ x.glaeubiger }}{% if x.sicherheit %}<br><small>{{ x.sicherheit }}</small>{% endif %}</td><td class="zahl neg">{{ w|euro }}</td></tr>
+      {% else %}<tr><td class="leise">Keine. Beim Darlehen unter „Finanziert / besichert“ diesen Sachwert wählen.</td></tr>{% endfor %}
+    </table>
+  </div>
+  <div>
+    <h2>Regelmäßige Posten (im Jahr)</h2>
+    <table>
+      {% for p, w in posten %}<tr><td>{% if p.automatisch %}<a href="{{ p.quelle }}">{{ p.name }}</a>{% else %}<a href="regelmaessig/{{ p.id }}/bearbeiten">{{ p.name }}</a>{% endif %}</td>
+        <td class="leise">{{ rkategorien.get(p.kategorie, p.kategorie) }}</td><td class="zahl">{{ betrag(w, true) }}</td></tr>
+      {% else %}<tr><td class="leise">Keine. Bei Miete, Hausgeld, Grundsteuer usw. unter „Gehört zu“ diesen Sachwert wählen.</td></tr>{% endfor %}
+    </table>
+  </div>
+</section>
+
+<section class="spalten">
+  <form method="post" action="sachwerte/{{ e.id }}/eintrag" class="karte">
+    <h2>Bewertung eintragen</h2>{{ csrf_feld() }}
+    <label><span>Stand am</span><input type="date" name="datum" value="{{ heute }}" required></label>
+    <label><span>Wert</span><input name="betrag" inputmode="decimal" required></label>
+    <label><span>Notiz</span><input name="notiz" placeholder="z. B. Gutachten, Bodenrichtwert, Schwacke"></label>
+    <button>Eintragen</button>
+  </form>
+  <div>
+    <h2>Bewertungen</h2>
+    <table>
+      {% for x in eintraege %}<tr><td>{{ x.datum|datum }}</td><td class="zahl">{{ x.wert|euro }}</td><td class="leise">{{ x.notiz }}</td>
+        <td>{{ loeschen('bewertung/' ~ x.id ~ '/loeschen', 'Bewertung löschen?', '×') }}</td></tr>
+      {% else %}<tr><td class="leise">Noch keine Bewertung.</td></tr>{% endfor %}
+    </table>
+  </div>
+</section>
+{% endblock %}

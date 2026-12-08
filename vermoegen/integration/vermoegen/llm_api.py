@@ -272,7 +272,7 @@ class Tilgungsplan(_Werkzeug):
 
 _KATEGORIEN = ["gehalt", "rente", "miete_ein", "kindergeld", "wohnen", "energie", "versicherung", "mobilitaet",
                "kommunikation", "abo", "lebenshaltung", "gesundheit", "kinder", "steuer", "kredit", "sparen",
-               "sonstiges"]
+               "kapital", "sonstiges"]
 
 
 class Regelmaessig(_Werkzeug):
@@ -295,7 +295,8 @@ class RegelmaessigAnlegen(_Werkzeug):
         "Legt eine regelmäßige Einnahme oder Ausgabe an (nur Planung, bucht nichts). Betrag positiv angeben, "
         "die Art sagt, ob Einnahme oder Ausgabe. Sparpläne als Kategorie 'sparen', Kreditraten als 'kredit'. "
         "Vorher prüfen, ob es den Posten schon gibt (vermoegen_regelmaessig), und Betrag, Rhythmus und erste "
-        "Fälligkeit mit dem Nutzer klären."
+        "Fälligkeit mit dem Nutzer klären. Darlehensraten, Dividenden und Vertragsbeiträge entstehen automatisch "
+        "und werden nicht angelegt. Geschätzte Pauschalen (Lebensmittel, Freizeit) mit variabel=true."
     )
     parameters = vol.Schema({
         vol.Required("name", description="Bezeichnung, z. B. Miete, Gehalt, Kfz-Versicherung"): str,
@@ -307,6 +308,8 @@ class RegelmaessigAnlegen(_Werkzeug):
         vol.Optional("ende", description=_DATUM + " der letzten Fälligkeit; leer = unbefristet"): str,
         vol.Optional("kategorie"): vol.In(_KATEGORIEN),
         vol.Optional("konto", description="Name des Kontos, über das es läuft"): str,
+        vol.Optional("sachwert", description="Name des Sachwerts, zu dem es gehört (z. B. vermietete Wohnung)"): str,
+        vol.Optional("variabel", description="true bei geschätzter Pauschale"): bool,
         vol.Optional("notiz"): str,
     })
 

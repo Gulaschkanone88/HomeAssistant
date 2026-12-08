@@ -18,7 +18,7 @@
   <a class="kachel" href="konten"><span>Konten</span><strong>{{ betrag(v.summe_konten) }}</strong></a>
   <a class="kachel" href="depots"><span>Depots</span><strong>{{ betrag(v.summe_depots) }}</strong></a>
   <a class="kachel" href="sachwerte"><span>Sachwerte</span><strong>{{ betrag(v.summe_sachwerte) }}</strong></a>
-  <a class="kachel" href="schulden"><span>Schulden</span><strong class="neg">{{ v.summe_schulden|euro }}</strong></a>
+  <a class="kachel" href="schulden"><span>Darlehen und Schulden</span><strong class="neg">{{ v.summe_schulden|euro }}</strong></a>
   {% if regel.einnahmen or regel.ausgaben %}
   <a class="kachel" href="regelmaessig"><span>Überschuss je Monat (geplant)</span><strong>{{ betrag(regel.ueberschuss, true) }}</strong></a>
   {% endif %}
@@ -34,19 +34,29 @@
 <section class="spalten">
   <div>
     <h2>Vermögen</h2>
-    <table>
-      {% for k, w in v.konten %}<tr><td><a href="konten/{{ k.id }}">{{ k.name }}</a></td><td class="leise">{{ kontoarten.get(k.art, k.art) }}</td><td class="zahl">{{ betrag(w) }}</td></tr>{% endfor %}
-      {% for d, w in v.depots %}<tr><td><a href="depots/{{ d.id }}">{{ d.name }}</a></td><td class="leise">Depot</td><td class="zahl">{{ betrag(w) }}</td></tr>{% endfor %}
-      {% for s, w in v.sachwerte %}<tr><td><a href="sachwerte/{{ s.id }}">{{ s.name }}</a></td><td class="leise">{{ kategorien.get(s.kategorie, s.kategorie) }}</td><td class="zahl">{{ betrag(w) }}</td></tr>{% endfor %}
-      <tr class="summe"><td colspan="2">Summe</td><td class="zahl">{{ betrag(v.brutto) }}</td></tr>
+    <table class="bilanz">
+      {% for gruppe, zeilen in aktiva %}
+      <tr class="gruppe"><td>{{ gruppe }}</td><td class="zahl">{{ betrag(zeilen|sum(attribute=2)) }}</td></tr>
+      {% for name, link, w in zeilen %}<tr><td class="eingerueckt"><a href="{{ link }}">{{ name }}</a></td><td class="zahl">{{ betrag(w) }}</td></tr>{% endfor %}
+      {% else %}<tr><td class="leise">Noch nichts erfasst.</td></tr>{% endfor %}
+      <tr class="summe"><td>Summe Vermögen</td><td class="zahl">{{ betrag(summe_a) }}</td></tr>
     </table>
   </div>
   <div>
-    <h2>Schulden</h2>
-    <table>
-      {% for s, w in v.schulden %}<tr><td><a href="schulden/{{ s.id }}">{{ s.name }}</a></td><td class="leise">{{ s.glaeubiger }}</td><td class="zahl neg">{{ w|euro }}</td></tr>{% else %}<tr><td class="leise">Keine Schulden erfasst.</td></tr>{% endfor %}
-      <tr class="summe"><td colspan="2">Summe</td><td class="zahl neg">{{ v.summe_schulden|euro }}</td></tr>
+    <h2>Verbindlichkeiten</h2>
+    <table class="bilanz">
+      {% for gruppe, zeilen in passiva %}
+      <tr class="gruppe"><td>{{ gruppe }}</td><td class="zahl neg">{{ (zeilen|sum(attribute=2))|euro }}</td></tr>
+      {% for name, link, w in zeilen %}<tr><td class="eingerueckt"><a href="{{ link }}">{{ name }}</a></td><td class="zahl neg">{{ w|euro }}</td></tr>{% endfor %}
+      {% else %}<tr><td class="leise">Keine Verbindlichkeiten.</td></tr>{% endfor %}
+      <tr class="summe"><td>Summe Verbindlichkeiten</td><td class="zahl neg">{{ summe_p|euro }}</td></tr>
+      <tr class="summe"><td>Nettovermögen</td><td class="zahl">{{ betrag(v.netto) }}</td></tr>
     </table>
   </div>
+</section>
+
+<section class="spalten">
+  <section class="diagrammbox"><h2>Vermögen und Verbindlichkeiten</h2>{{ bild_bilanz }}</section>
+  <section class="diagrammbox"><h2>Vermögensgliederung</h2>{{ bild_gliederung }}</section>
 </section>
 {% endblock %}

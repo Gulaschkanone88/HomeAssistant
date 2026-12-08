@@ -19,7 +19,8 @@ KATEGORIEN = {
     "wohnen": "Wohnen / Miete", "energie": "Strom / Gas / Wasser", "versicherung": "Versicherung",
     "mobilitaet": "Mobilität", "kommunikation": "Telefon / Internet", "abo": "Abo / Mitgliedschaft",
     "lebenshaltung": "Lebenshaltung", "gesundheit": "Gesundheit", "kinder": "Kinder", "steuer": "Steuern / Gebühren",
-    "kredit": "Kreditrate", "sparen": "Sparen / Sparplan", "sonstiges": "Sonstiges",
+    "kredit": "Kreditrate", "sparen": "Sparen / Sparplan", "kapital": "Kapitalerträge / Dividenden",
+    "sonstiges": "Sonstiges",
 }
 
 
@@ -85,6 +86,21 @@ class Auswertung:
     ausgaben: Decimal  # positiv
     sparen: Decimal  # in den Ausgaben enthalten
     tilgung: Decimal  # Kreditraten, in den Ausgaben enthalten
+    ein_variabel: Decimal = NULL  # variable Pauschalen, in den Einnahmen enthalten
+    aus_variabel: Decimal = NULL  # variable Pauschalen (z. B. Lebensmittel), in den Ausgaben enthalten
+
+    @property
+    def ein_regelmaessig(self) -> Decimal:
+        return self.einnahmen - self.ein_variabel
+
+    @property
+    def aus_regelmaessig(self) -> Decimal:
+        return self.ausgaben - self.aus_variabel
+
+    @property
+    def verbleibt_regelmaessig(self) -> Decimal:
+        """Was nach den festen Posten bleibt, bevor variable Pauschalen abgehen."""
+        return self.ein_regelmaessig - self.aus_regelmaessig
 
     @property
     def ueberschuss(self) -> Decimal:
@@ -107,19 +123,106 @@ def eintraege(con, benutzer: str, *, nur_aktive=False):
 def auswerten(liste, stichtag: str | None = None) -> Auswertung:
     """Durchschnitt je Monat über die nächsten zwölf Monate ab dem Stichtag."""
     stichtag = stichtag or b.heute()
-    ein = aus = sparen = tilgung = NULL
+    ein = aus = sparen = tilgung = ein_var = aus_var = NULL
     for e in liste:
         m = im_schnitt(e, stichtag)
+        variabel = bool(_feld(e, "variabel"))
         if m > 0:
             ein += m
+            ein_var += m if variabel else NULL
         else:
             aus -= m
+            aus_var -= m if variabel else NULL
             if e["kategorie"] == "sparen":
                 sparen -= m
             elif e["kategorie"] == "kredit":
                 tilgung -= m
     q = lambda x: x.quantize(CENT)  # noqa: E731
-    return Auswertung(q(ein), q(aus), q(sparen), q(tilgung))
+    return Auswertung(q(ein), q(aus), q(sparen), q(tilgung), q(ein_var), q(aus_var))
+
+
+def _feld(e, name, vorgabe=0):
+    try:
+        return e[name]
+    except (KeyError, IndexError):
+        return vorgabe
+
+
+def eintrag(**werte) -> dict:
+    """Ein berechneter Posten mit allen Feldern eines gespeicherten (für automatische Posten)."""
+    grund = {"id": None, "name": "", "art": "ausgabe", "betrag": "0", "rhythmus": 1, "erste": b.heute(), "ende": "",
+             "kategorie": "sonstiges", "konto_id": None, "konto_name": None, "notiz": "", "aktiv": 1, "variabel": 0,
+             "sachwert_id": None, "quelle": "", "automatisch": True}
+    grund.update(werte)
+    return grund
+
+
+def automatische(con, benutzer: str, heute: str | None = None) -> list[dict]:
+    """Posten, die sich aus anderen Daten ergeben: Darlehensraten, Dividenden (Ø 12 Monate), Vertragsbeiträge."""
+    from . import darlehen
+    heute = heute or b.heute()
+    ergebnis = []
+    for s in con.execute("SELECT * FROM schuld WHERE benutzer = ? AND aktiv = 1 AND in_regelmaessig = 1 ORDER BY name",
+                         (benutzer,)):
+        zeilen = b.schuld_plan(con, s)
+        kuenftig = [z for z in zeilen if z.datum >= heute and z.art in ("zahlung", "zinsen")]
+        if not kuenftig:
+            continue
+        k = darlehen.kennzahlen(s, zeilen, heute)
+        betrag = k.rate if k.rate > 0 and kuenftig[0].art == "zahlung" else kuenftig[0].zahlung
+        # ab der ersten Zahlung, damit auch vergangene Monate (Jahresübersicht) die Rate enthalten
+        erste = next(z.datum for z in zeilen if z.art in ("zahlung", "zinsen"))
+        ergebnis.append(eintrag(
+            name=f"Darlehensrate {s['name']}", betrag=text_aus(betrag), erste=erste,
+            ende=kuenftig[-1].datum, kategorie="kredit", sachwert_id=s["sachwert_id"], quelle=f"schulden/{s['id']}",
+            notiz="aus dem Tilgungsplan"))
+    vor_jahr = date.fromordinal(date.fromisoformat(heute).toordinal() - 365).isoformat()
+    for d in con.execute("SELECT d.*, k.name AS konto_name FROM depot d LEFT JOIN konto k ON k.id = d.konto_id "
+                         "WHERE d.benutzer = ? AND d.aktiv = 1 ORDER BY d.name", (benutzer,)):
+        summe = NULL
+        for t in con.execute("SELECT betrag, gebuehren, steuern FROM transaktion WHERE depot_id = ? AND art = 'dividende' "
+                             "AND datum > ? AND datum <= ?", (d["id"], vor_jahr, heute)):
+            summe += zahl(t["betrag"]) - zahl(t["gebuehren"]) - zahl(t["steuern"])
+        if summe > 0:
+            ergebnis.append(eintrag(
+                name=f"Dividenden {d['name']}", art="einnahme", betrag=text_aus((summe / 12).quantize(CENT)),
+                erste=date.fromordinal(date.fromisoformat(heute).toordinal() - 364).isoformat(), kategorie="kapital", konto_id=d["konto_id"], konto_name=d["konto_name"],
+                quelle=f"depots/{d['id']}", notiz="Ø der letzten 12 Monate, netto"))
+    for v in con.execute("SELECT v.*, k.name AS konto_name FROM vertrag v LEFT JOIN konto k ON k.id = v.konto_id "
+                         "WHERE v.benutzer = ? AND v.erloschen = 0 AND v.beitrag <> '' ORDER BY v.name", (benutzer,)):
+        betrag = zahl(v["beitrag"], leer_ist_null=True)
+        if betrag <= 0:
+            continue
+        ende = min(x for x in (v["ende"], v["gekuendigt_zum"]) if x) if (v["ende"] or v["gekuendigt_zum"]) else ""
+        if ende and ende < heute:
+            continue
+        rhythmus = int(v["rhythmus"]) if int(v["rhythmus"] or 0) in RHYTHMEN else 12
+        erste = v["faellig"] or v["beginn"] or heute
+        ergebnis.append(eintrag(
+            name=v["name"] + (f" ({v['partner']})" if v["partner"] else ""), betrag=text_aus(betrag),
+            rhythmus=rhythmus, erste=erste, ende=ende, kategorie=VERTRAG_KATEGORIE.get(v["kategorie"], "sonstiges"),
+            konto_id=v["konto_id"], konto_name=v["konto_name"], quelle=f"vertraege/{v['id']}", notiz="aus den Verträgen"))
+    return ergebnis
+
+
+# Vertragskategorie -> Kategorie des Ausgabepostens
+VERTRAG_KATEGORIE = {"versicherung": "versicherung", "miete": "wohnen", "energie": "energie",
+                     "kommunikation": "kommunikation", "abo": "abo", "dienstleistung": "sonstiges"}
+
+
+def alle(con, benutzer: str, heute: str | None = None) -> list:
+    """Aktive gespeicherte und automatische Posten, für Auswertung und Prognose."""
+    return list(eintraege(con, benutzer, nur_aktive=True)) + automatische(con, benutzer, heute)
+
+
+def jahresverlauf(liste, jahr: int) -> list[tuple[int, Decimal, Decimal]]:
+    """[(Monat, Einnahmen, Ausgaben)] der Fälligkeiten im Kalenderjahr, Ausgaben positiv."""
+    monate = {m: [NULL, NULL] for m in range(1, 13)}
+    for e in liste:
+        for tag in faelligkeiten(e, f"{jahr}-01-01", f"{jahr}-12-31"):
+            w = vorzeichen(e)
+            monate[int(tag[5:7])][0 if w > 0 else 1] += abs(w)
+    return [(m, ein, aus) for m, (ein, aus) in monate.items()]
 
 
 def nach_kategorie(liste, stichtag: str | None = None) -> list[tuple[str, str, Decimal]]:
@@ -195,19 +298,20 @@ def pruefen(werte: dict) -> dict:
         raise Eingabefehler("Kategorie muss eine von " + ", ".join(KATEGORIEN) + " sein.")
     ergebnis["kategorie"] = kategorie
     ergebnis["notiz"] = (werte.get("notiz") or "").strip()[:500]
+    ergebnis["variabel"] = 1 if werte.get("variabel") not in (None, 0, False, "0", "", "false") else 0
     ergebnis["aktiv"] = 1 if werte.get("aktiv", 1) not in (0, False, "0", "") else 0
     return ergebnis
 
 
-def anlegen(con, benutzer: str, werte: dict, konto_id: int | None = None) -> int:
+def anlegen(con, benutzer: str, werte: dict, konto_id: int | None = None, sachwert_id: int | None = None) -> int:
     daten = pruefen(werte)
     if not daten["aktiv"]:
         daten["aktiv"] = 1
     cur = con.execute(
         "INSERT INTO wiederkehrend (benutzer, name, art, betrag, rhythmus, erste, ende, konto_id, kategorie, notiz, "
-        "aktiv) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "aktiv, variabel, sachwert_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (benutzer, daten["name"], daten["art"], daten["betrag"], daten["rhythmus"], daten["erste"], daten["ende"],
-         konto_id, daten["kategorie"], daten["notiz"], daten["aktiv"]))
+         konto_id, daten["kategorie"], daten["notiz"], daten["aktiv"], daten["variabel"], sachwert_id))
     con.commit()
     return cur.lastrowid
 
@@ -243,7 +347,7 @@ def aendern(con, eintrag, *, betrag=None, ende=None, aktiv=None, ab=None) -> dic
             werte.update(betrag=text_aus(neuer_betrag), erste=kuenftige[0], aktiv=1)
             werte.update({k: v for k, v in aenderung.items() if k == "ende"})
             con.execute("UPDATE wiederkehrend SET ende = ? WHERE id = ?", (vortag, eintrag["id"]))
-            nachfolger = anlegen(con, eintrag["benutzer"], werte, eintrag["konto_id"])
+            nachfolger = anlegen(con, eintrag["benutzer"], werte, eintrag["konto_id"], eintrag["sachwert_id"])
             aenderung.pop("ende", None)
         else:
             aenderung["betrag"] = text_aus(neuer_betrag)

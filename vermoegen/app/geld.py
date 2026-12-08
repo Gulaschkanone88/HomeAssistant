@@ -96,12 +96,12 @@ def stueck(d) -> str:
     return ganz + ("," + rest if rest else "")
 
 
-def prozent(d) -> str:
+def prozent(d, *, vorzeichen=True) -> str:
     if d is None:
         return "–"
     d = zahl(d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     s = f"{abs(d):.2f}".replace(".", ",")
-    return ("−" if d < 0 else "+" if d > 0 else "") + s + " %"
+    return ("−" if d < 0 else "+" if d > 0 and vorzeichen else "") + s + " %"
 
 
 def datum_de(iso: str) -> str:
